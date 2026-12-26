@@ -1,0 +1,11 @@
+.venv/
+.pio/
+/backup/
+/extra-firmware/
+/release/
+restore-original.bat
+build.log
+__pycache__/
+sdkconfig.dolphfine*
+AGENTS.md
+/parked-usbstick/

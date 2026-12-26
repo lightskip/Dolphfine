@@ -1,0 +1,20 @@
+#pragma once
+#include <Arduino.h>
+#include <vector>
+
+struct Net { String ssid; int rssi; bool open; };
+void wifiWarmUp();                                    // connect in the background, never blocks
+bool wifiKnown();                                     // any network saved?
+bool wifiConnected();
+String wifiName();
+bool wifiScan(std::vector<Net>& out);                 // job
+bool wifiJoin(const String& ssid, const String& pw);  // job, saves it when it worked
+void wifiForget();
+// job: newest release of owner/repo -> SD card
+bool download(const String& repo, const String& pattern, const String& target);
+
+// The big online library (LauncherHub, the same list M5Burner shows).
+inline const char* libraryFile(bool newest) { return newest ? "/Dolphfine/library-new.txt" : "/Dolphfine/library.txt"; }
+bool wifiOnline();                                             // job: connect with a saved network
+bool libraryUpdate(bool newest);                                          // job: whole list -> libraryFile, one per line: id \t name \t author
+bool libraryDownload(const String& id, const String& target);  // job

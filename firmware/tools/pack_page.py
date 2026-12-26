@@ -1,0 +1,14 @@
+"""Packs web/index.html into the firmware. Runs by itself on every build."""
+import gzip, pathlib, re
+try:
+    Import('env'); root = pathlib.Path(env['PROJECT_DIR'])
+    env.Append(CCFLAGS=['-fmacro-prefix-map=' + pathlib.Path.home().as_posix() + '=~'])   # keep your user name out of the finished file
+except NameError: root = pathlib.Path(__file__).resolve().parent.parent
+art = re.search(r'DOLPHIN_BIG\[\] = \{(.*?)\};', (root / 'src/dolphin_art.h').read_text(), re.S)[1]
+art = '\n'.join(re.sub(r'\\(.)', r'\1', l) for l in re.findall(r'"((?:[^"\\]|\\.)*)"', art))
+html = (root / 'web/index.html').read_text(encoding='utf8').replace('{{DOLPHIN}}', art.replace('&', '&amp;').replace('<', '&lt;'))
+z = gzip.compress(html.encode(), 9, mtime=0)
+text = '// Made by tools/pack_page.py from web/index.html\n#pragma once\n#include <stdint.h>\nstatic const uint8_t PAGE[] = {' + ','.join(map(str, z)) + '};\n'
+out = root / 'src/page_data.h'
+if not out.exists() or out.read_text() != text: out.write_text(text)
+print('web page:', len(z), 'bytes')

@@ -1,0 +1,160 @@
+# Dolphfine
+
+A light blue launcher for the M5Stack Cardputer ADV, by @lightskip.
+
+![Screens](screenshots/ALL.png)
+
+**What is a launcher?** The Cardputer can only run one firmware at a time. A launcher is a small home screen: you pick a firmware, it copies it from the SD card into the Cardputer and starts it. Want another one? Go back, pick again.
+
+## Using it
+
+| Key | Does |
+|---|---|
+| Arrows | move, left and right switch tabs |
+| Enter | open the little menu, or do it |
+| esc | back |
+| Del | delete |
+| Tab | small menu (Apps, Explorer), change the order (library) |
+| any letter | jump to a name, or search |
+
+**To get back to Dolphfine from any firmware: switch the Cardputer off and on.**
+
+Is a name too long? Stay on it for a second and it slides past.
+
+### Apps
+
+Everything you can start, and nothing else. **Enter starts it.** The first start copies it into the Cardputer (some seconds), after that it starts at once. Tab opens a small menu: Start, Get newest, Show file, Delete.
+
+### Explorer
+
+Your whole SD card, like the Windows Explorer. Enter opens a folder, or a small menu for a file: Start, Copy, Cut, Paste, Rename, Delete, Details. esc goes one folder up. Any `.bin` in any folder can be started from here.
+
+### Get
+
+Good picks, plus the online library with 400+ more, plus "Add from GitHub" where you type `owner/repo`. What you already have is not shown here.
+
+In the library: type to search. **Tab** changes the order (popular, newest, A to Z). **Right arrow** gives a star, and starred ones stay on top.
+
+### Setup
+
+Wi-Fi (only 2.4 GHz works), brightness, light color, sound, auto start, and:
+
+- **Web page**: manage the SD card from your phone or PC without a cable. Scan the picture with your phone, or type the address and the 4-digit code. Both have to be in the same Wi-Fi. It is only open while you see it on the Cardputer.
+
+**Auto start** on = the last firmware starts by itself. Press any key during the dolphin picture to stop that.
+
+The screen gets darker after a minute to save battery. It never switches off by itself.
+
+## Where things are saved
+
+Every download goes on the SD card, into the folder `Dolphfine`. Nothing is lost when you switch it off.
+
+```
+SD card
+└─ Dolphfine
+   ├─ Bruce.bin          a firmware
+   ├─ my-list.txt        projects you added yourself
+   ├─ favourites.txt     your stars
+   ├─ library.txt        the online list, so it opens without internet
+   └─ saves              settings of each firmware
+```
+
+When you switch from one firmware to another, its settings are saved to `saves` and come back next time. Those settings can include Wi-Fi passwords, so don't give the card away.
+
+## What is in version 1.2
+
+| New | In plain words | State |
+|---|---|---|
+| Apps | all your apps as big rows, Enter starts one | works |
+| Explorer | your whole SD card, like on Windows: copy, move, rename, delete | works |
+| Get and Search | 400+ apps from the internet, sort them, star the good ones | works. The online library server is far away, so big apps can take a few minutes |
+| Web page | manage the SD card from phone or PC over Wi-Fi | works from the PC, phone not tested |
+| Long names | slide past, so you can read them | works |
+| Settings per app | each app gets its own settings back when you switch | saving works, bringing back not checked closely |
+| Dolphfine Chess | chess in the same look, own folder `Dolphfine-Chess` | works, two Cardputers not tested |
+
+## Trying other firmwares and launchers
+
+1. Download a `.bin` made for the **Cardputer ADV** (GitHub: open the project, click *Releases*).
+2. Copy it onto the SD card, into the folder `Dolphfine`: with **Web page** in Setup, or put the card into the PC.
+3. It shows up under Apps. Enter starts it.
+
+Other launchers work like that too, but be careful: a launcher is allowed to rearrange the memory, so it can delete Dolphfine. Not dangerous. Just flash Dolphfine again.
+
+## Flashing = putting Dolphfine on the Cardputer
+
+**You only need this for Dolphfine itself.** Everything else downloads inside Dolphfine, straight to the SD card.
+
+The one file you need: **`Dolphfine.bin`**. On GitHub it is under *Releases*, on my PC it is in the folder `release`. The address is always **`0x0`** (that means: write it from the very beginning).
+
+### On the PC, the easy way
+
+This needs the project folder set up once, see "Changing things yourself". No setup? Use the next way.
+
+1. Plug in USB, switch the Cardputer on.
+2. Double-click `flash-only.bat`. Wait about 10 seconds.
+
+### On any PC, without installing anything
+
+1. Open https://espressif.github.io/esptool-js/ in Chrome or Edge.
+2. *Connect*, pick the Cardputer ("USB JTAG/serial debug unit").
+3. Choose `Dolphfine.bin`, address `0x0`, *Program*. Leave *Erase* alone, it would delete your settings.
+
+### On a Samsung phone
+
+1. Copy `Dolphfine.bin` to the phone.
+2. Install [ESPFlash](https://play.google.com/store/apps/details?id=io.serialflow.espflash), plug the Cardputer in with a USB-C cable, allow USB.
+3. Chip ESP32-S3, pick the file, address `0x0`, flash.
+
+I have not tested this app with the Cardputer yet. If it does not work, use a PC.
+
+### Good to know
+
+| What happens | What to do |
+|---|---|
+| The PC does not find it | Switch it off, hold **G0**, switch it on, let go of G0. That is flash mode |
+| The screen stays black after flashing | Normal after flash mode. Switch it off and on |
+| Will I lose something? | The SD card, your Wi-Fi and your Dolphfine settings stay. The app that was loaded has to be copied in again. With `Dolphfine.bin`, settings of that one loaded app can be lost, so start another app first if they matter |
+| Can I break it? | No. Flash mode is built into the chip and always works |
+| I want the old state back | Only possible with a backup made **before** flashing: `python -m esptool --chip esp32s3 read-flash 0 0x800000 backup.bin`. Flash that file at `0x0`. (On my PC: `restore-original.bat`.) Without a backup, flash any other firmware at `0x0` |
+
+**What are the other files in `release`?** The same thing in three pieces, which `flash-only.bat` uses: `bootloader.bin` (`0x0`, starts the right program), `partitions.bin` (`0x8000`, the map of the memory) and `firmware.bin` (`0x10000`, Dolphfine itself). `Dolphfine.bin` is all three in one.
+
+## Changing things yourself
+
+Once, on a new PC: install Python, then run `python -m venv .venv` and `.venv\Scripts\pip install platformio esptool` in this folder. Put `bootloader.bin` from *Releases* into a folder called `release`.
+
+Edit a file, then double-click `build-and-flash.bat`. That's the whole loop. It builds, then puts it on the Cardputer.
+
+| I want to change... | File in `firmware\src` |
+|---|---|
+| the list under Get | `catalog.h` (copy a line, change it) |
+| colours, sizes, how it looks | `screen.cpp` |
+| what a key does | `main.cpp` |
+| Wi-Fi and downloads | `net.cpp` |
+| copying a firmware in | `install.cpp` |
+| the explorer | `files.cpp` |
+| the web page | `..\web\index.html` |
+| the keyboard | `keys.cpp` |
+| the sounds | `..\..\sounds\make_sounds.py`, then run `firmware\tools\pack_sounds.py` |
+
+Good first try: open `screen.cpp`, find `WATER = rgb(0xB4E5FB)` and put in another colour.
+
+## How it works, short
+
+1. **Switch on.** A tiny program called the bootloader runs first. It sees "the power was just switched on" and starts Dolphfine.
+2. **You pick Bruce.** Dolphfine saves the old firmware's settings, copies Bruce behind itself in memory, checks that the copy is fine, and leaves a note: "start Bruce".
+3. **Restart.** The bootloader reads the note and starts Bruce.
+4. **Off and on.** The bootloader throws the note away, so you are back at 1.
+
+Dolphfine never overwrites itself. If the battery dies while copying, you land back in Dolphfine.
+
+It feels quick because the keyboard reports a press by itself (nobody has to keep asking), and downloads run on the second processor core, so the screen never waits for them.
+
+## License
+
+MIT: use it, change it, share it, just keep the name @lightskip in it.
+
+## Thanks to
+
+[Launcher](https://github.com/bmorcelli/Launcher) by bmorcelli for showing how this can work, and LauncherHub for the online library. [LovyanGFX](https://github.com/lovyan03/LovyanGFX) draws the screen and [ArduinoJson](https://arduinojson.org) reads GitHub's answers. The dolphin is a real one, photographed by NASA.
