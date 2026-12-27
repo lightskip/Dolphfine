@@ -60,11 +60,36 @@ static void light(uint8_t v) { level = v; led(); }
 // This screen goes fully black below about 75, so "low" stays well above that.
 static const uint8_t LEVELS[4] = {115, 150, 195, 255};
 static void light() { light(LEVELS[prefs.getUChar("bright", 3) & 3]); }
-static int battery() {
-    static float v = 0;
-    float now = analogReadMilliVolts(PIN_BATTERY) * 2 / 1000.0f;
-    v = v ? v * 0.9f + now * 0.1f : now;
-    return constrain((int)((v - 3.35f) / (4.12f - 3.35f) * 100), 0, 100);
+// Same formula as M5Stack's own library, so apps made with it show about the same number.
+// -1 = we see the charger, not the battery: it is full, or the power switch is off (then it does not charge).
+// Measured: 4224 mV on the cable with the switch off. A battery alone stays below 4190.
+static int bat = 0; static float batMv = 0;
+// Is it filling up right now? No wire tells us. A PC we can see on the USB data lines. A wall charger only shows as a rising
+// voltage: on battery alone it never climbs 25 mV, unless the Wi-Fi just went off (then we start over).
+static bool charging = false;
+static void chargeWatch(bool steady) {
+    static float low = 0, high = 0; static bool rising = false, wifi = false, pc = false;
+    bool p = HWCDC::isPlugged();
+    if (!steady || p || pc || wifi != wifiConnected()) { low = high = batMv; rising = false; }
+    pc = p; wifi = wifiConnected();
+    if (!rising) { low = min(low, batMv); if (batMv - low > 25) { rising = true; high = batMv; } }
+    else { high = max(high, batMv); if (high - batMv > 20) { rising = false; low = batMv; } }
+    charging = bat >= 0 && (pc || rising);
+}
+static void battery() {
+    static int count = 0; static bool pc = false;
+    float now = 0;
+    for (int i = 0; i < 16; i++) now += analogReadMilliVolts(PIN_BATTERY) * 2 / 16.0f;
+    if (fabsf(now - batMv) > 400 || pc != HWCDC::isPlugged()) count = 0;       // switch or cable moved: start over
+    pc = HWCDC::isPlugged();
+    count = min(count + 1, 20);
+    batMv += (now - batMv) / count;                                            // average of the last readings
+    // The charger lifts the voltage: 62 % on the cable was 50 % without it. Near full it pushes less, so take off less.
+    float lift = charging ? constrain((4190 - batMv) * 0.9f, 0.0f, 90.0f) : 0;
+    float p = constrain((batMv - lift - 3300) / 8, 0.0f, 100.0f);
+    int show = batMv > (bat < 0 ? 4170 : 4190) ? -1 : bat < 0 || count < 5 || fabsf(p - bat) >= 1 ? (int)lroundf(p) : bat;   // no jumping between two numbers
+    if (show != bat) { bat = show; dirty = true; }
+    chargeWatch(count >= 20);
 }
 
 // ---------- jobs ----------
@@ -601,11 +626,13 @@ static bool glide(float& v, float to, float dt) {
     v = fabsf(d) < 0.012f ? to : v + d * min(1.0f, dt * 22);
     return true;
 }
+static bool tank = false; static uint32_t tankAt = 0;   // the charging picture is on
+static int tankTest = -1;                              // remote control: pretend this percentage
 static uint32_t paintUs = 0, pushUs = 0;              // slowest times, for testing
 static void paint() {
     uint32_t t0 = micros();
-    static int bat = -1; static uint32_t batAt = 0;
-    if (bat < 0 || millis() - batAt > 5000) { bat = battery(); batAt = millis(); }
+    if (tank) paintCharging(tankTest >= 0 ? tankTest : bat, (millis() - tankAt) / 1000.0f);
+    else
     switch (mode) {
     case LIST: {
         if (tab == SETUP) { paintSetup(setupView(), setupSel, setupScroll, tabGlide, bob, bat); break; }
@@ -654,11 +681,12 @@ static void remote() {
             case 'X': k.code = K_DEL; k.ch = '\b'; break;
             case 'T': delay(2); k.code = K_CHAR; k.ch = Serial.read(); break;
             case 'S': Serial.write("PIC!"); { uint8_t* p = (uint8_t*)screenPixels(); for (size_t i = 0; i < 64800; ) i += Serial.write(p + i, min<size_t>(1024, 64800 - i)); } Serial.flush(); continue;
+            case 'C': delay(2); tankTest = (Serial.read() - '0') * 11; tank = true; tankAt = millis(); continue;               // preview: C0..C9 charging picture
             case 'P': paintSplash(); screenPush(); holdPreview = millis() + 2500; dirty = true; continue;                      // preview: start screen
             case 'W': paintProgress("Bruce", "Downloading", 2830000, 4564256, "esc: stop"); screenPush(); holdPreview = millis() + 2500; dirty = true; continue;
             case 'I':
-                Serial.printf("\nmode=%d tab=%d sd=%d wifi=%d heap=%u lowest=%u paint=%u push=%u block=%u keys=%u avg=%.1fms worst=%.1fms spare=%u step=%s done=%u/%u err=%s\n", mode, tab, sdOk,
-                    wifiConnected(), ESP.getFreeHeap(), ESP.getMinFreeHeap(), paintUs, pushUs, ESP.getMaxAllocHeap(), latCount, latCount ? latSum / 1000.0 / latCount : 0, latWorst / 1000.0, job.spare, job.step, job.done, job.total, job.error.c_str());
+                Serial.printf("\nmode=%d tab=%d sd=%d wifi=%d heap=%u lowest=%u battery=%d%% %dmV pc=%d charging=%d paint=%u push=%u block=%u keys=%u avg=%.1fms worst=%.1fms spare=%u step=%s done=%u/%u err=%s\n", mode, tab, sdOk,
+                    wifiConnected(), ESP.getFreeHeap(), ESP.getMinFreeHeap(), bat, (int)batMv, HWCDC::isPlugged(), charging, paintUs, pushUs, ESP.getMaxAllocHeap(), latCount, latCount ? latSum / 1000.0 / latCount : 0, latWorst / 1000.0, job.spare, job.step, job.done, job.total, job.error.c_str());
                 tellCrash();
                 latWorst = latSum = latCount = paintUs = pushUs = 0; continue;
             default: continue;
@@ -692,7 +720,7 @@ void setup() {
     uint32_t shown = millis();
     bool keys = keysBegin();
     soundBegin(); soundOn(prefs.getBool("sound", true)); soundPlay(S_START);
-    analogSetPinAttenuation(PIN_BATTERY, ADC_11db);
+    analogSetPinAttenuation(PIN_BATTERY, ADC_11db); battery();
 
     if (prefs.getBool("auto") && somethingLoaded()) {                 // any key stops the auto start
         bool stop = false;
@@ -713,7 +741,10 @@ void loop() {
     remote();
     for (Key k = keysRead(); k.code != K_NONE; k = keysRead()) {
         awake = millis();
-        if (sleepy) { sleepy = false; light(); continue; }                // first key only wakes the screen
+        if (sleepy || tank) {                                             // first key only wakes the screen
+            if (sleepy) light();
+            sleepy = tank = false; tankTest = -1; dirty = true; continue;
+        }
         if (!pressedAt) pressedAt = k.at;
         onKey(k);
     }
@@ -752,6 +783,11 @@ void loop() {
     if (screenMoving() && (mode == LIST || mode == LIBRARY_LIST) && millis() - movingAt > 25) { movingAt = millis(); dirty = true; }
     static uint32_t busyAt = 0;
     if (mode == WORKING && millis() - busyAt > 40) { busyAt = millis(); dirty = true; awake = millis(); }
+    static uint32_t batAt = 0; static bool told = false;
+    if (millis() - batAt > 1000) { batAt = millis(); battery(); }
+    if (bat < 0 && !told && mode == LIST && millis() > 6000) {
+        told = true; say("On the cable", "The battery is full, or the power switch is off. It only charges with the switch on.");
+    }
     static uint32_t slowAt = 0; static bool wifiWas = false;
     if (millis() - slowAt > 1000) { slowAt = millis(); if (wifiConnected() != wifiWas) { wifiWas = !wifiWas; dirty = true; } }
 
@@ -761,7 +797,14 @@ void loop() {
         if (pressedAt) { uint32_t d = micros() - pressedAt; latWorst = max(latWorst, d); latSum += d; latCount++; }
     } else delay(1);
 
+    // Charging picture: right after you plug in, or when nobody pressed a key for 20 seconds
+    static bool was = false; static uint32_t drawn = 0;
     uint32_t idle = millis() - awake;
-    if (!sleepy && idle > 60000) { sleepy = true; light(95); }
-    if (millis() - ledAt > 3000) { ledAt = millis(); led(); }
+    bool may = charging && mode == LIST;
+    if (!tank && may && (idle > 20000 || (!was && idle > 2000))) { tank = true; tankAt = millis(); }
+    if (tank && !may && tankTest < 0) { tank = false; dirty = true; }
+    was = charging;
+    if (tank && millis() - drawn > 33) { drawn = millis(); dirty = true; }
+    if (!sleepy && idle > 60000) { sleepy = true; light(LEVELS[0]); }   // 95 looked like switched off
+    if (!sleepy && millis() - ledAt > 3000) { ledAt = millis(); led(); }   // on a dark screen this blink shows as a flash
 }

@@ -43,6 +43,8 @@ Wi-Fi (only 2.4 GHz works), brightness, light color, sound, auto start, and:
 
 **Auto start** on = the last firmware starts by itself. Press any key during the dolphin picture to stop that.
 
+While the battery fills up, a dolphin swims in water as high as your charge. Any key brings you back, after 20 seconds without a key it returns. With a wall charger it can take some minutes to show up.
+
 The screen gets darker after a minute to save battery. It never switches off by itself.
 
 ## Where things are saved
@@ -112,6 +114,7 @@ I have not tested this app with the Cardputer yet. If it does not work, use a PC
 
 | What happens | What to do |
 |---|---|
+| It does not charge | The power switch on the side must be **on** while it is plugged in. Off = the battery is cut off. A plug instead of the percentage means: the battery is full, or the switch is off |
 | The PC does not find it | Switch it off, hold **G0**, switch it on, let go of G0. That is flash mode |
 | The screen stays black after flashing | Normal after flash mode. Switch it off and on |
 | Will I lose something? | The SD card, your Wi-Fi and your Dolphfine settings stay. The app that was loaded has to be copied in again. With `Dolphfine.bin`, settings of that one loaded app can be lost, so start another app first if they matter |

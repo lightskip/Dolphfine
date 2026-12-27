@@ -89,7 +89,7 @@ static void star(int x, int y, uint16_t col) {
     }
     c.fillCircle(x, y, 2, col);
 }
-static void dolphin(const char* const* art, const char* const* tone, int rows, int x, int y, const uint16_t* pal) {
+static void dolphin(const char* const* art, const char* const* tone, int rows, int x, int y, const uint16_t* pal, float tilt = 0) {
     c.setFont(&fonts::TomThumb); c.setTextDatum(lgfx::baseline_left);
     char one[2] = {0, 0};
     for (int r = 0; r < rows; r++) {
@@ -99,7 +99,7 @@ static void dolphin(const char* const* art, const char* const* tone, int rows, i
             if (art[r][i] == ' ') continue;
             one[0] = art[r][i];
             c.setTextColor(pal[tone[r][i] - '0']);
-            c.drawString(one, x + i * 4, py);
+            c.drawString(one, x + i * 4, py + (int)lroundf((i - 13) * tilt));
         }
     }
 }
@@ -146,10 +146,12 @@ static void header(const String& head, int tab, float glide, float bob, int batt
         if (i == tab) c.fillRoundRect(TAB_X[i] - w / 2 - 3, 0, w + 6, 18, 5, INK);
         text(TABS[i], TAB_X[i], 9, F_ROW, i == tab ? SKY : SOFT, lgfx::middle_center);
     }
-    uint16_t bc = battery < 15 ? rgb(0xC2183A) : SOFT;
-    c.fillRect(203, 2, 33, 14, TFT_WHITE); c.fillRect(204, 3, max(1, battery * 31 / 100), 12, battery < 15 ? rgb(0xFFB9C4) : DEEP);
+    bool low = battery >= 0 && battery < 15; uint16_t bc = low ? rgb(0xC2183A) : SOFT;
+    c.fillRect(203, 2, 33, 14, TFT_WHITE); c.fillRect(204, 3, battery < 0 ? 31 : max(1, battery * 31 / 100), 12, low ? rgb(0xFFB9C4) : DEEP);
     c.drawRect(203, 2, 33, 14, bc); c.fillRect(236, 6, 2, 6, bc);
-    text(String(battery) + "%", 220, 9, F_SMALL, battery < 15 ? bc : INK, lgfx::middle_center);
+    if (battery < 0) {                                                   // a plug: on the cable, percentage not known
+        c.fillRect(207, 8, 8, 2, INK); c.fillRoundRect(214, 4, 11, 10, 3, INK); c.fillRect(224, 6, 6, 2, INK); c.fillRect(224, 10, 6, 2, INK);
+    } else text(String(battery) + "%", 220, 9, F_SMALL, battery < 15 ? bc : INK, lgfx::middle_center);
 }
 
 static void lines(const String& s, int x, int y) {
@@ -331,6 +333,58 @@ void paintProgress(const String& title, const String& step, uint32_t done, uint3
     text(fit(step, F_ROW, L - 12), 7, total ? 86 : 52, F_ROW, INK);
     if (total) text(String(done / 1048576.0f, 1) + " of " + String(total / 1048576.0f, 1) + " MB", 8, 106, F_SMALL, SOFT);
     hintBar(hint);
+}
+
+// While it charges: the whole screen is the battery. The water stands as high as the charge, the dolphin jumps through it.
+void paintCharging(int battery, float t) {
+    moving = false;
+    static const uint16_t DARK = rgb(0x6CB7E4), UNDER[4] = {rgb(0x5AA8DC), rgb(0x3F8FCB), rgb(0x2F7ABA), rgb(0x2468A6)};
+    float in = min(1.0f, t / 1.4f); in = 1 - (1 - in) * (1 - in) * (1 - in);              // the water flows in at the start
+    float level = H - 4 - in * battery / 100.0f * (H - 26);
+    auto wave = [&](int x) { return level + sinf(x * 0.05f + t * 2.1f) * 2.5f + sinf(x * 0.11f - t * 3.3f) * 1.3f; };
+    // One round takes 8 seconds: swim from right to left, two jumps
+    constexpr float ROUND = 8, TURN = 12.566f;
+    float u = fmodf(t, ROUND) / ROUND;
+    int dx = W + 8 - (int)(u * (W + 124)), dy = (int)(level - 25 - 38 * sinf(u * TURN));
+    float tilt = 1.1f * cosf(u * TURN);
+    int cut = constrain((int)level, 0, H);
+
+    c.fillScreen(SKY);
+    c.setClipRect(0, 0, W, min(H, cut + 5));
+    dolphin(DOLPHIN_SMALL, DOLPHIN_SMALL_TONE, DOLPHIN_SMALL_ROWS, dx, dy, BODY, tilt);
+    c.clearClipRect();
+    int deep = level + (H - level) * 0.45f;
+    for (int x = 0; x < W; x++) {
+        int y = wave(x), d = deep + sinf(x * 0.04f - t) * 3;
+        c.drawFastVLine(x, y, max(0, d - y), DEEP); c.drawFastVLine(x, d, max(0, H - d), DARK);
+        c.drawFastVLine(x, y, 2, SOFT);
+    }
+    if (cut + 5 < H) {                                                                    // the part under water
+        c.setClipRect(0, cut + 5, W, H - cut - 5);
+        dolphin(DOLPHIN_SMALL, DOLPHIN_SMALL_TONE, DOLPHIN_SMALL_ROWS, dx, dy, UNDER, tilt);
+        c.clearClipRect();
+    }
+    for (int i = 0; i < 16; i++) {                                                        // bubbles
+        float speed = 16 + i * 7 % 13, way = H + 10 - level;
+        float y = H + 5 - fmodf(t * speed + i * 37, way);
+        int x = (i * 61 + 17) % W + sinf(t * 2 + i) * 3;
+        if (y > wave(constrain(x, 0, W - 1)) + 4) c.drawCircle(x, (int)y, 1 + i % 3, SKY);
+    }
+    for (int k = 1; k < 4; k++) {                                                         // splash where it goes in or out
+        float age = (u - k * 0.25f) * ROUND; if (age < 0 || age > 0.8f) continue;
+        float x0 = W + 8 - k * 0.25f * (W + 124) + 50;
+        for (int i = 0; i < 12; i++) {
+            float x = x0 + (i - 5.5f) * (4 + age * 13), y = level - (48 + i * 29 % 34) * age + 95 * age * age;
+            if (y < level + 2) { c.fillCircle((int)x, (int)y, 1 + i % 2, DEEP); c.drawCircle((int)x, (int)y, 1 + i % 2, SOFT); }
+        }
+    }
+    String n = String((int)lroundf(battery * in)) + "%";
+    c.setFont(&fonts::FreeSansBold24pt7b); int w = c.textWidth(n);
+    for (int ox = -2; ox <= 2; ox++) for (int oy = -2; oy <= 2; oy++) if (abs(ox) == 2 || abs(oy) == 2) text(n, W / 2 + ox, 58 + oy, &fonts::FreeSansBold24pt7b, SKY, lgfx::middle_center);
+    text(n, W / 2, 58, &fonts::FreeSansBold24pt7b, INK, lgfx::middle_center);
+    int bx = W / 2 + w / 2 + 8;                                                           // lightning
+    c.fillTriangle(bx + 9, 40, bx, 60, bx + 8, 60, INK); c.fillTriangle(bx + 5, 76, bx + 14, 55, bx + 6, 55, INK);
+    text("Any key: back", W / 2, H - 9, F_SMALL, INK, lgfx::middle_center);
 }
 
 static void wrapped(const String& s, int x, int y, int w, int lineH) {

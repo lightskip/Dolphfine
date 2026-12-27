@@ -39,5 +39,6 @@ struct SetupView { String wifi; int bright, color; bool sound, autoStart; };
 constexpr int SETTINGS = 7;
 void paintSetup(const SetupView& s, int sel, float scroll, float glide, float bob, int battery);
 void paintProgress(const String& title, const String& step, uint32_t done, uint32_t total, const String& hint);
+void paintCharging(int battery, float t);   // t = seconds since it opened
 void paintMessage(const String& title, const String& text, const String& hint);
 void paintInput(const String& label, const String& text, const String& hint);
