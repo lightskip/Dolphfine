@@ -104,17 +104,18 @@ struct Http {
     esp_http_client_handle_t h = nullptr;
     int status = 0; int64_t length = 0;
     bool big = true;                                 // GitHub sends us to very long addresses, the library does not
-    bool get(const String& url) {
+    bool get(const String& url, uint32_t from = 0) {  // from: go on with a broken download at this byte
         close();
         esp_http_client_config_t c = {};
         c.url = url.c_str(); c.crt_bundle_attach = esp_crt_bundle_attach;   // checks it really is GitHub
         c.timeout_ms = 12000; c.buffer_size = 2048; c.buffer_size_tx = big ? 2048 : 512; c.user_agent = "Dolphfine";
         if (!(h = esp_http_client_init(&c))) return false;
+        if (from) esp_http_client_set_header(h, "Range", ("bytes=" + String(from) + "-").c_str());
         for (int hop = 0; hop < 6; hop++) {
             if (esp_http_client_open(h, 0)) return false;
             length = esp_http_client_fetch_headers(h);
             status = esp_http_client_get_status_code(h);
-            if (status / 100 != 3) return status == 200;
+            if (status / 100 != 3) return status == (from ? 206 : 200);
             if (esp_http_client_set_redirection(h)) return false;
             esp_http_client_close(h);
         }
@@ -201,10 +202,10 @@ static bool fetch(const String& url, const String& sha, const String& target) {
     if (!f) return job.fail("Could not write to the SD card.");
     int N = 16384; uint8_t* b;                                       // big blocks are faster, small ones work too
     while (!(b = (uint8_t*)heap_caps_malloc(N, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)) && N > 2048) N /= 2;
-    if (b && N > 4096 && ESP.getFreeHeap() < 16000) { free(b); b = (uint8_t*)heap_caps_malloc(N = 4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA); }   // leave room for the rest
+    if (b && N > 4096 && ESP.getFreeHeap() < 32000) { free(b); b = (uint8_t*)heap_caps_malloc(N = 4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA); }   // leave room for the rest
     if (!b) { f.close(); SD.remove(part); return job.fail("Out of memory. Switch off and on."); }
     mbedtls_sha256_context c; mbedtls_sha256_init(&c); mbedtls_sha256_starts(&c, 0);
-    bool ok = true;
+    bool ok = true; int tries = 0;
     while (ok) {
         int n = 0, r = 0;
         while (n < N && (r = w.read(b + n, N - n)) > 0) n += r;     // full blocks are much faster on SD
@@ -214,8 +215,15 @@ static bool fetch(const String& url, const String& sha, const String& target) {
             job.done = job.done + n;
         }
         if (job.cancel) ok = job.fail("");
-        if (r < 0 && ok) ok = job.fail("The connection broke. Try again.");
-        if (n < N) break;
+        if (n == N) { tries = 0; continue; }
+        if (!ok || (job.total ? job.done >= job.total : r >= 0)) break;    // the end
+        bool back = false;                                                 // it broke: connect again and go on from here
+        while (job.total && !back && !job.cancel && ++tries <= 6) {
+            job.step = "Connecting again"; w.close(); delay(tries * 700);
+            back = wifiOnline() && w.get(url, job.done);
+        }
+        job.step = "Downloading"; job.error = "";
+        if (!back) ok = job.fail(job.cancel ? "" : "The connection broke. Try again.");
     }
     free(b); f.close();
     uint8_t d[32]; mbedtls_sha256_finish(&c, d); mbedtls_sha256_free(&c);
@@ -236,6 +244,17 @@ bool download(const String& repo, const String& pattern, const String& target) {
     if (!findNewest(repo, pattern, url, sha)) return false;
     if (job.cancel) return job.fail("");
     return fetch(url, sha, target);
+}
+
+bool listUpdate() {
+    const String fresh = String(LIST_FILE) + ".new";
+    if (!wifiOnline() || !fetch("https://raw.githubusercontent.com/lightskip/Dolphfine/main/list.txt", "", fresh)) return false;
+    File f = SD.open(fresh);
+    bool good = f && f.size() < 16000 && f.readStringUntil('\n').startsWith("# Dolphfine list 1");
+    f.close();
+    if (good) SD.remove(LIST_FILE);
+    if (good && SD.rename(fresh, LIST_FILE)) return true;
+    SD.remove(fresh); return job.fail("The list came back broken.");
 }
 
 // ---------- online library ----------

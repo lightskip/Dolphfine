@@ -4,6 +4,7 @@
 #include <functional>
 #include <vector>
 #include "files.h"
+#include "game.h"
 
 struct Row { String title, info; bool star = false; };
 struct List {
@@ -35,10 +36,11 @@ void paintList(const List& l, int tab, float tabGlide, float bob, const String& 
 void paintApps(const List& l, float tabGlide, float bob, const String& hint, int battery);         // star = loaded, starts at once
 void paintExplorer(const List& l, const std::vector<FileItem>& items, const String& path, const String& ready, float tabGlide, float bob, const String& hint, int battery);
 void paintMenu(const std::vector<const char*>& names, int sel);     // little window on top, like a right click
-struct SetupView { String wifi; int bright, color; bool sound, autoStart; };
-constexpr int SETTINGS = 7;
+struct SetupView { String wifi; int bright, color; bool sound, autoStart; int best; };
+constexpr int SETTINGS = 8;
 void paintSetup(const SetupView& s, int sel, float scroll, float glide, float bob, int battery);
 void paintProgress(const String& title, const String& step, uint32_t done, uint32_t total, const String& hint);
+void paintGame(const Game& g, const String& name, int percent, bool ready);   // percent -1 = no download, ready = it is finished
 void paintCharging(int battery, float t);   // t = seconds since it opened
 void paintMessage(const String& title, const String& text, const String& hint);
 void paintInput(const String& label, const String& text, const String& hint);

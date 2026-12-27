@@ -1,4 +1,4 @@
-"""Packs web/index.html into the firmware. Runs by itself on every build."""
+"""Packs web/index.html and ../list.txt into the firmware. Runs by itself on every build."""
 import gzip, pathlib, re
 try:
     Import('env'); root = pathlib.Path(env['PROJECT_DIR'])
@@ -12,3 +12,9 @@ text = '// Made by tools/pack_page.py from web/index.html\n#pragma once\n#includ
 out = root / 'src/page_data.h'
 if not out.exists() or out.read_text() != text: out.write_text(text)
 print('web page:', len(z), 'bytes')
+
+picks = [l.strip() for l in (root.parent / 'list.txt').read_text(encoding='ascii').splitlines() if l.strip() and l[0] != '#']
+text = '// Made by tools/pack_page.py from list.txt: the picks for when there is no internet\n#pragma once\nstatic const char PICKS[] = R"LIST(' + '\n'.join(picks) + '\n)LIST";\n'
+out = root / 'src/list_data.h'
+if not out.exists() or out.read_text() != text: out.write_text(text)
+print('picks:', len(picks))

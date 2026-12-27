@@ -1,6 +1,6 @@
 """Press keys on the Cardputer from the PC and take screenshots over USB. For testing.
 Usage: python remote.py COM11 "D D E wait:2 shot:play.png info T:a"
-U/D/L/R arrows, E enter, B back, X delete, N tab, T:x types letters"""
+U/D/L/R arrows, E enter, B back, X delete, N tab, T:x types letters, G a pretend download, Z cuts the Wi-Fi"""
 import sys, time
 import numpy as np, serial
 from PIL import Image

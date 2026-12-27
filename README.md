@@ -31,13 +31,17 @@ Your whole SD card, like the Windows Explorer. Enter opens a folder, or a small 
 
 ### Get
 
-Good picks, plus the online library with 400+ more, plus "Add from GitHub" where you type `owner/repo`. What you already have is not shown here.
+About 50 good picks, plus the online library with 400+ more, plus "Add from GitHub" where you type `owner/repo`. What you already have is not shown here.
+
+The picks stay fresh by themselves: when you open Get with Wi-Fi, Dolphfine quietly loads the newest [list.txt](list.txt). Every Monday that list is checked on GitHub: popular ones on top, broken ones out, popular new ones in. Without internet you see the last list.
+
+Boring download? Press **Enter** and play until it is done. If the connection breaks, the download goes on where it stopped.
 
 In the library: type to search. **Tab** changes the order (popular, newest, A to Z). **Right arrow** gives a star, and starred ones stay on top.
 
 ### Setup
 
-Wi-Fi (only 2.4 GHz works), brightness, light color, sound, auto start, and:
+Wi-Fi (only 2.4 GHz works), brightness, light color, sound, auto start, the game (jump over the buoys, catch the fish), and:
 
 - **Web page**: manage the SD card from your phone or PC without a cable. Scan the picture with your phone, or type the address and the 4-digit code. Both have to be in the same Wi-Fi. It is only open while you see it on the Cardputer.
 
@@ -55,6 +59,7 @@ Every download goes on the SD card, into the folder `Dolphfine`. Nothing is lost
 SD card
 └─ Dolphfine
    ├─ Bruce.bin          a firmware
+   ├─ list.txt           the newest picks for Get
    ├─ my-list.txt        projects you added yourself
    ├─ favourites.txt     your stars
    ├─ library.txt        the online list, so it opens without internet
@@ -63,9 +68,19 @@ SD card
 
 When you switch from one firmware to another, its settings are saved to `saves` and come back next time. Those settings can include Wi-Fi passwords, so don't give the card away.
 
-## What is in version 1.2
+## What is in version 1.3
 
 | New | In plain words | State |
+|---|---|---|
+| Bigger list | about 50 picks in Get, and the list stays fresh by itself | all files checked, the apps themselves not all started |
+| Game | jump over buoys and catch fish while something downloads, or under Setup | works |
+| Safer downloads | a broken download goes on where it stopped | works |
+| Charging picture | the water is as high as your charge | works on a PC cable, wall charger not tested |
+| No more flicker | the screen gets darker after a minute, but stays readable | works |
+
+Since version 1.2:
+
+| What | In plain words | State |
 |---|---|---|
 | Apps | all your apps as big rows, Enter starts one | works |
 | Explorer | your whole SD card, like on Windows: copy, move, rename, delete | works |

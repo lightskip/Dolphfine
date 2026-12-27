@@ -287,8 +287,8 @@ static void toggle(bool v, int y, bool row) {
 }
 void paintSetup(const SetupView& s, int sel, float scroll, float glide, float bob, int battery) {
     moving = false;
-    static const char* NAMES[SETTINGS] = {"Wi-Fi", "Brightness", "Light", "Sound", "Auto start", "Web page", "Help"};
-    static const char* HINTS[SETTINGS] = {"Enter: choose a network", "Enter: brighter", "Enter: next colour", "Enter: on / off", "Enter: on / off", "Enter: open for phone or PC", "Enter: open"};
+    static const char* NAMES[SETTINGS] = {"Wi-Fi", "Brightness", "Light", "Sound", "Auto start", "Web page", "Game", "Help"};
+    static const char* HINTS[SETTINGS] = {"Enter: choose a network", "Enter: brighter", "Enter: next colour", "Enter: on / off", "Enter: on / off", "Enter: open for phone or PC", "Enter: play", "Enter: open"};
     constexpr int STEP = 25;
     c.fillScreen(SKY);
     for (int i = 0; i < SETTINGS; i++) {
@@ -308,6 +308,7 @@ void paintSetup(const SetupView& s, int sel, float scroll, float glide, float bo
         }
         if (i == 3) toggle(s.sound, y, on);
         if (i == 4) toggle(s.autoStart, y, on);
+        if (i == 6 && s.best) text("best " + String(s.best), W - 26, y, F_SMALL, fg, lgfx::middle_right);
         if (i > 4) text(">", W - 11, y, F_ROW, fg, lgfx::middle_right);
     }
     header("", 3, glide, bob, battery);
@@ -333,6 +334,54 @@ void paintProgress(const String& title, const String& step, uint32_t done, uint3
     text(fit(step, F_ROW, L - 12), 7, total ? 86 : 52, F_ROW, INK);
     if (total) text(String(done / 1048576.0f, 1) + " of " + String(total / 1048576.0f, 1) + " MB", 8, 106, F_SMALL, SOFT);
     hintBar(hint);
+}
+
+// The game. The dolphin is the small ASCII one again, every letter as a tiny block, looking to the right.
+static void tinyDolphin(int cx, int cy, float tilt) {
+    for (int r = 0; r < DOLPHIN_SMALL_ROWS; r++) for (int i = 0; DOLPHIN_SMALL[r][i]; i++) {
+        if (DOLPHIN_SMALL[r][i] == ' ') continue;
+        int col = DOLPHIN_SMALL_COLS / 2 - i, x = col * 3 / 2;
+        c.fillRect(cx + x, cy + (r - 7) * 2 - (int)lroundf(x * tilt), 2, 2, BODY[DOLPHIN_SMALL_TONE[r][i] - '0']);
+    }
+}
+void paintGame(const Game& g, const String& name, int percent, bool ready) {
+    static const uint16_t RED = rgb(0xE5484D), FISH = rgb(0xFF9F43);
+    constexpr int SEA = 96, B = H - 14;
+    moving = false;
+    float t = g.time;
+    c.fillRect(0, 14, W, SEA - 14, SKY);
+    for (int i = 0; i < 3; i++) {                                                          // clouds, far away
+        int x = 270 - (int)fmodf(t * 14 + i * 105, 310);
+        c.fillRoundRect(x, 34 + i * 13 % 22, 34, 7, 3, WATER); c.fillRoundRect(x + 8, 30 + i * 13 % 22, 16, 9, 4, WATER);
+    }
+    c.fillRect(0, SEA, W, B - SEA, DEEP);
+    float tilt = g.up > 0 ? constrain(g.rise / 330, -0.55f, 0.55f) : sinf(t * 5) * 0.06f;
+    int dy = SEA - 1 - (int)g.up + (g.up > 0 ? 0 : (int)(sinf(t * 5) * 1.5f));
+    tinyDolphin(Game::DOLPHIN_X, dy, tilt);
+    for (auto& o : g.things) {
+        int x = o.x, y = SEA - (int)o.up;
+        if (o.kind == 1) {                                                                 // buoy
+            y += (int)(sinf(t * 3 + o.x * 0.02f) * 1.5f);
+            c.fillTriangle(x - 7, y + 3, x + 7, y + 3, x, y - 17, RED); c.fillRect(x - 4, y - 7, 9, 3, TFT_WHITE);
+            c.fillCircle(x, y - 17, 2, INK); c.fillRoundRect(x - 9, y + 1, 19, 6, 2, INK);
+        } else if (o.kind == 2) {
+            c.fillEllipse(x, y, 6, 3, FISH); c.fillTriangle(x + 5, y, x + 10, y - 4, x + 10, y + 4, FISH); c.fillRect(x - 4, y - 1, 2, 2, INK);
+        }
+    }
+    for (int x = 0; x < W; x++) {                                                          // waves in front
+        int y = SEA + 5 + sinf((x + t * g.speed()) * 0.07f) * 2;
+        c.drawFastVLine(x, y, B - y, DEEP); c.drawFastVLine(x, y, 2, SOFT);
+    }
+    c.fillRect(0, 0, W, 14, INK);                                                          // the download
+    if (!ready && percent > 0) c.fillRect(0, 12, W * percent / 100, 2, DEEP);
+    text(ready ? String("Finished!  esc: go on") : percent < 0 ? "Best: " + String(g.best) : fit(name, F_SMALL, 130) + "  " + percent + "%", 5, 6, F_SMALL, SKY);
+    text(String(g.score), W - 5, 6, F_SMALL, SKY, lgfx::middle_right);
+    if (g.over) {
+        c.fillRoundRect(44, 30, 152, 46, 6, INK);
+        text(g.score && g.score >= g.best ? "New record: " + String(g.score) : String(g.score) + " points", W / 2, 45, F_BOLD, SKY, lgfx::middle_center);
+        text("Best: " + String(g.best), W / 2, 64, F_SMALL, DEEP, lgfx::middle_center);
+    } else if (t < 3) text("Jump over the buoys, catch the fish", W / 2, 24, F_SMALL, SOFT, lgfx::middle_center);
+    hintBar(g.over ? "Enter: again   esc: back" : "Enter: jump   esc: back");
 }
 
 // While it charges: the whole screen is the battery. The water stands as high as the charge, the dolphin jumps through it.

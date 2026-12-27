@@ -1,9 +1,10 @@
 // Dolphfine, a launcher by @lightskip. This file decides what happens when you press a key.
-#include "catalog.h"
 #include "files.h"
+#include "game.h"
 #include "install.h"
 #include "job.h"
 #include "keys.h"
+#include "list_data.h"
 #include "net.h"
 #include "screen.h"
 #include "sound.h"
@@ -16,7 +17,7 @@
 Preferences prefs;                 // Dolphfine's own settings (separate from the firmwares')
 Job job;
 
-constexpr const char* VERSION = "1.2";
+constexpr const char* VERSION = "1.3";
 constexpr int PIN_LED = 21, PIN_BATTERY = 10;
 
 enum Mode { LIST, MENU, NETS, LIBRARY_LIST, WORKING, MESSAGE, INPUT_TEXT, WEB_PAGE };
@@ -33,7 +34,9 @@ static std::vector<Fw> catalog;
 static std::vector<String> files;  // all firmware files we know on the card, in the order Apps shows them
 static String folder = DIR;        // what the explorer shows
 static std::vector<FileItem> items;
-static std::vector<Fw> offers;     // what Get shows: the catalog without the ones you already have
+static std::vector<uint8_t> offers; // what Get shows: places in the catalog, without the ones you already have
+static bool listNew = true;        // read the picks again
+static const Fw& offer(int i) { return catalog[offers[i]]; }
 
 static String title, message, inputText;
 static std::function<void()> onYes;                       // message: what Enter does
@@ -131,7 +134,7 @@ static void addLine(String s) {
         int b = i == 3 ? -1 : s.indexOf('|', a); if (b < 0) b = s.length();
         p[i] = s.substring(a, b); p[i].trim(); a = b + 1;
     }
-    if (p[0].length() && p[1].indexOf('/') > 0) catalog.push_back({p[0], p[1], p[2], p[3].length() ? p[3] : p[1]});
+    if (p[0].length() && p[0].indexOf('/') < 0 && p[1].indexOf('/') > 0 && catalog.size() < 90) catalog.push_back({p[0], p[1], p[2], p[3].length() ? p[3] : p[1]});
 }
 static String targetOf(const Fw& f) { return String(DIR) + "/" + f.name + ".bin"; }
 
@@ -152,8 +155,14 @@ static void openFolder(const String& dir, const String& select = "") {
 }
 static void loadLists() {
     // Get
-    catalog.clear();
-    for (auto& s : CATALOG) catalog.push_back({s.name, s.repo, s.file, s.about});
+    static size_t picks = 0;
+    if (listNew) {                                     // the newest list from the card, or the one packed into Dolphfine
+        listNew = false; catalog.clear();
+        if (sdOk) if (File f = SD.open(LIST_FILE)) while (f.available() && catalog.size() < 60) addLine(f.readStringUntil('\n'));
+        if (catalog.empty()) for (const char *a = PICKS, *b; (b = strchr(a, '\n')); a = b + 1) { String l; l.concat(a, b - a); addLine(l); }
+        picks = catalog.size();
+    }
+    catalog.resize(picks);
     if (sdOk) if (File f = SD.open(String(DIR) + "/my-list.txt")) while (f.available()) addLine(f.readStringUntil('\n'));
     // The SD card
     files.clear();
@@ -177,20 +186,26 @@ static void loadLists() {
     a.empty = sdOk ? "No apps yet.\nPress Enter and\nget your first one." : "No SD card.\nPut one in and\npress Enter.";
     keepSel(a);
 
-    List& g = lists[GET]; g.rows.clear(); offers.clear();
-    for (auto& k : catalog) {
-        bool have = std::any_of(files.begin(), files.end(), [&](const String& f) { return f.equalsIgnoreCase(targetOf(k)); });
-        if (!have) { offers.push_back(k); g.rows.push_back({k.name, k.about}); }
+    List& g = lists[GET]; String on = g.count() ? g.get(g.sel).title : String();
+    offers.clear();
+    for (size_t i = 0; i < catalog.size(); i++) {
+        String t = targetOf(catalog[i]);
+        if (std::none_of(files.begin(), files.end(), [&](const String& f) { return f.equalsIgnoreCase(t); })) offers.push_back(i);
     }
-    g.rows.push_back({"Add from GitHub", "Type any project: owner/repo"});
-    g.rows.insert(g.rows.begin(), {"Search", "400+ online. Or just start typing"});
+    g.many = offers.size() + 2;
+    g.make = [](int i) {
+        if (!i) return Row{"Search", "400+ online. Or just start typing"};
+        if (i > (int)offers.size()) return Row{"Add from GitHub", "Type any project: owner/repo"};
+        return Row{offer(i - 1).name, offer(i - 1).about};
+    };
+    for (int i = 0; i < g.many; i++) if (g.get(i).title == on) g.sel = i;     // the list can change while you look at it
     keepSel(g);
 }
 static int setupSel = 0;
 static float setupScroll = 0;
 static SetupView setupView() {
     return {wifiConnected() ? wifiName() : wifiKnown() ? "saved" : "not set up", prefs.getUChar("bright", 3) & 3,
-            prefs.getUChar("color", 1) % LIGHTS, prefs.getBool("sound", true), prefs.getBool("auto")};
+            prefs.getUChar("color", 1) % LIGHTS, prefs.getBool("sound", true), prefs.getBool("auto"), (int)prefs.getInt("best")};
 }
 
 // ---------- search ----------
@@ -244,7 +259,7 @@ static int matches(const char* s) {
     }
     return best;
 }
-static String hitName(int h) { return h & PICK ? offers[h & ~PICK].name : libPart(h, 0); }
+static String hitName(int h) { return h & PICK ? offer(h & ~PICK).name : libPart(h, 0); }
 static bool isFav(int h) { return !favs.empty() && std::find(favs.begin(), favs.end(), hitName(h)) != favs.end(); }
 static void toggleFav(int h) {
     String n = hitName(h); auto i = std::find(favs.begin(), favs.end(), n);
@@ -254,12 +269,12 @@ static void toggleFav(int h) {
 static void libSearch() {                              // starred first, then names that start with it, then the rest
     std::vector<uint16_t> start, rest; libHits.clear();
     auto add = [&](int m, uint16_t id) { if (m) (isFav(id) ? libHits : m == 2 ? start : rest).push_back(id); };
-    auto picks = [&] { for (size_t i = 0; i < offers.size(); i++) add(matches((offers[i].name + " " + offers[i].about).c_str()), PICK | i); };
+    auto picks = [&] { for (size_t i = 0; i < offers.size(); i++) add(matches((offer(i).name + " " + offer(i).about).c_str()), PICK | i); };
     if (libSort != 1) picks();
     for (size_t i = 0; i < libLines.size(); i++) add(matches(libText.c_str() + libLines[i]), i);
     if (libSort == 1) picks();
     if (libSort == 2) {
-        auto name = [](int h) { return h & PICK ? offers[h & ~PICK].name.c_str() : libText.c_str() + libLines[h]; };
+        auto name = [](int h) { return h & PICK ? offer(h & ~PICK).name.c_str() : libText.c_str() + libLines[h]; };
         std::sort(start.begin(), start.end(), [&](int a, int b) { return strcasecmp(name(a), name(b)) < 0; });
         std::sort(rest.begin(), rest.end(), [&](int a, int b) { return strcasecmp(name(a), name(b)) < 0; });
     }
@@ -289,7 +304,7 @@ static bool libLoad() {
     }
     lib.make = [](int i) {
         int h = libHits[i];
-        if (h & PICK) return Row{offers[h & ~PICK].name, offers[h & ~PICK].about, isFav(h)};
+        if (h & PICK) return Row{offer(h & ~PICK).name, offer(h & ~PICK).about, isFav(h)};
         return Row{libPart(h, 0), (haveFile(libTarget(h)) ? "You have it.  By " : "by ") + libPart(h, 1), isFav(h)};
     };
     favs.clear();
@@ -307,7 +322,7 @@ static void libFree() {                                // really give the memory
 static bool needCard(std::function<void()> then) {     // no card yet: look for one, then go on
     if (sdOk) return true;
     busy("SD card", false, [] { job.step = "Looking for it"; return sdBegin() || job.fail("No SD card found. Push it in until it clicks, then try again."); },
-         [then] { sdOk = true; loadLists(); mode = LIST; dirty = true; if (then) then(); });
+         [then] { sdOk = listNew = true; loadLists(); mode = LIST; dirty = true; if (then) then(); });
     return false;
 }
 static void play(const String& f) {
@@ -363,6 +378,11 @@ static void libRefresh() {                             // fetch the newest list 
     if (background || !wifiKnown() || (libAt[newest] && millis() - libAt[newest] < 300000)) return;
     background = true; libGetting = newest; jobStart([] { return libraryUpdate(libGetting); });
 }
+static uint32_t listAt = 0; static bool listGetting = false;
+static void listRefresh() {                            // the same for Dolphfine's own picks, while you look at Get
+    if (background || job.running || job.finished || !sdOk || !wifiConnected() || (listAt && millis() - listAt < 300000)) return;
+    background = listGetting = true; jobStart(listUpdate);
+}
 static void openLibrary(bool refresh) {
     if (!needCard([refresh] { openLibrary(refresh); })) return;
     if (!refresh && libLoad()) {                          // show the saved list now, fetch the newest quietly
@@ -386,13 +406,24 @@ static void leaveSearch() { libFree(); mode = LIST; libRefresh(); }   // a runni
 static void getFromLibrary() {
     if (!lib.count()) return;
     int h = libHits[lib.sel];
-    if (h & PICK) { Fw f = offers[h & ~PICK]; leaveSearch(); return get(f); }
+    if (h & PICK) { Fw f = offer(h & ~PICK); leaveSearch(); return get(f); }
     String id = libId(h), name = fileName(libPart(h, 0)), path = libTarget(h);
     if (hitHave()) { leaveSearch(); return showFile(path); }
     if (!id.length()) return;                              // list just changed, press again
     auto go = [=] { libFree(); busy(name, true, [=] { return libraryDownload(id, path); }, [=] { showFile(path); }); };
     if (wifiKnown()) go(); else chooseWifi(go);
 }
+// ---------- the game ----------
+
+static Game game;                                      // game.on: it covers whatever is behind it, Setup or a download
+static bool canPlay() { return canCancel && job.running && job.total; }        // offer it while something downloads or copies
+static void playGame() { game.best = prefs.getInt("best"); game.start(esp_random()); }
+static void gameKey(const Key& k) {
+    if (k.code == K_ESC || k.code == K_DEL) game.on = false;
+    else if (!game.over) game.jump();
+    else if (k.code == K_ENTER) playGame();
+}
+
 static void setup_(int i) {
     dirty = true;
     switch (i) {
@@ -405,7 +436,8 @@ static void setup_(int i) {
                 if (!wifiKnown()) { chooseWifi([] { setup_(5); }); break; }
                 busy("Web page", true, [] { return wifiOnline() && (webStart() || job.fail("Out of memory. Switch off and on.")); }, [] { mode = WEB_PAGE; dirty = true; });
                 break;
-        case 6: say("Help", String("Arrows: move.  Enter: do it.\nTyping finds a name.\nBack here: off and on.\nVersion ") + VERSION + " by @lightskip"); break;
+        case 6: playGame(); break;
+        case 7: say("Help", String("Arrows: move.  Enter: do it.\nTyping finds a name.\nBack here: off and on.\nVersion ") + VERSION + " by @lightskip"); break;
     }
 }
 
@@ -530,6 +562,7 @@ static void setTab(int t) {
 
 static void handleKey(const Key& k) {
     dirty = true;
+    if (game.on) return gameKey(k);
     switch (mode) {
     case LIST: {
         List& l = lists[tab];
@@ -556,7 +589,7 @@ static void handleKey(const Key& k) {
                 }
                 else if (tab == SETUP) setup_(setupSel);
                 else if (l.sel == 0) { libFind = ""; openLibrary(false); }
-                else if (l.sel <= (int)offers.size()) get(offers[l.sel - 1]);
+                else if (l.sel <= (int)offers.size()) get(offer(l.sel - 1));
                 else ask("GitHub project (owner/repo)", addRepo);
                 break;
             default: break;
@@ -592,6 +625,7 @@ static void handleKey(const Key& k) {
         break;
     case WORKING:
         if (canCancel && k.code == K_ESC) job.cancel = true;
+        else if (k.code == K_ENTER && canPlay()) playGame();
         break;
     case MESSAGE:
         if (k.code == K_ENTER && onYes) { auto f = onYes; onYes = nullptr; mode = LIST; f(); }
@@ -631,7 +665,8 @@ static int tankTest = -1;                              // remote control: preten
 static uint32_t paintUs = 0, pushUs = 0;              // slowest times, for testing
 static void paint() {
     uint32_t t0 = micros();
-    if (tank) paintCharging(tankTest >= 0 ? tankTest : bat, (millis() - tankAt) / 1000.0f);
+    if (game.on) paintGame(game, title, mode != WORKING ? -1 : job.total ? (int)(100.0f * job.done / job.total) : 0, mode == WORKING && job.finished);
+    else if (tank) paintCharging(tankTest >= 0 ? tankTest : bat, (millis() - tankAt) / 1000.0f);
     else
     switch (mode) {
     case LIST: {
@@ -653,7 +688,9 @@ static void paint() {
     }
     case NETS: paintList(netList, 0, 0, bob, "Enter: connect   esc: back", bat); break;
     case LIBRARY_LIST: paintList(lib, 0, 0, bob, hitHave() ? String("You have it. Enter: show it") : background ? String("Getting the newest list..") : String("Enter: get  >: star  Tab: ") + SORTS[libSort], bat); break;
-    case WORKING: paintProgress(title, job.cancel ? "Stopping" : (const char*)job.step, job.done, job.total, canCancel ? "esc: stop" : "Keep it switched on"); break;
+    case WORKING:
+        paintProgress(title, job.cancel ? "Stopping" : (const char*)job.step, job.done, job.total, canPlay() ? "Enter: play   esc: stop" : canCancel ? "esc: stop" : "Keep it switched on");
+        break;
     case MESSAGE: paintMessage(title, message, onYes ? "Enter: yes   esc: no" : "Enter: ok"); break;
     case WEB_PAGE: { int n = webMoved(); paintWeb(webAddress(), webCode(), n ? String(n) + (n == 1 ? " file moved" : " files moved") : String("Same Wi-Fi needed"), "esc: close the page"); break; }
     case INPUT_TEXT: paintInput(title, inputText, "Enter: done   esc: back"); break;
@@ -682,6 +719,8 @@ static void remote() {
             case 'T': delay(2); k.code = K_CHAR; k.ch = Serial.read(); break;
             case 'S': Serial.write("PIC!"); { uint8_t* p = (uint8_t*)screenPixels(); for (size_t i = 0; i < 64800; ) i += Serial.write(p + i, min<size_t>(1024, 64800 - i)); } Serial.flush(); continue;
             case 'C': delay(2); tankTest = (Serial.read() - '0') * 11; tank = true; tankAt = millis(); continue;               // preview: C0..C9 charging picture
+            case 'G': busy("Practice", true, [] { job.step = "Testing"; for (job.total = 600; job.done < 600 && !job.cancel; job.done = job.done + 1) delay(100); return job.done == 600 || job.fail(""); }, [] { mode = LIST; dirty = true; }); continue;   // a pretend download of a minute
+            case 'Z': WiFi.disconnect(); continue;                                                                             // pretend the Wi-Fi breaks
             case 'P': paintSplash(); screenPush(); holdPreview = millis() + 2500; dirty = true; continue;                      // preview: start screen
             case 'W': paintProgress("Bruce", "Downloading", 2830000, 4564256, "esc: stop"); screenPush(); holdPreview = millis() + 2500; dirty = true; continue;
             case 'I':
@@ -748,18 +787,25 @@ void loop() {
         if (!pressedAt) pressedAt = k.at;
         onKey(k);
     }
-    if (job.finished) {
+    static bool rang = false;
+    bool wait = game.on && !background;                                   // while you play, a finished download waits for you
+    if (job.finished && wait && !rang) { rang = true; soundPlay(job.ok ? S_DONE : S_ERROR); }
+    if (job.finished && !wait) {
         job.finished = false;
         if (background) {
-            background = false; dirty = true;
-            if (job.ok) libAt[libGetting] = millis() | 1;
-            if (queued) { auto q = queued; queued = nullptr; q(); }
+            bool picks = listGetting;
+            background = listGetting = false; dirty = true;
+            if (picks) { listAt = millis() | 1; listNew |= job.ok; }
+            else if (job.ok) libAt[libGetting] = millis() | 1;
+            if (picks && !queued && mode == LIBRARY_LIST) libRefresh();
+            else if (queued) { auto q = queued; queued = nullptr; q(); }
             else if (mode == LIBRARY_LIST) { if (job.ok && libGetting == (libSort == 1)) libKeepPlace([] { libLoad(); }); }
             return;
         }
         awake = millis();
-        if (job.ok) { if (job.total) soundPlay(S_DONE); onDone(); }
-        else if (job.error.length()) { soundPlay(S_ERROR); say("That did not work", job.error); }
+        bool quiet = rang; rang = false;
+        if (job.ok) { if (job.total && !quiet) soundPlay(S_DONE); onDone(); }
+        else if (job.error.length()) { if (!quiet) soundPlay(S_ERROR); say("That did not work", job.error); }
         else { mode = LIST; dirty = true; }
     }
 
@@ -781,11 +827,18 @@ void loop() {
     }
     static uint32_t movingAt = 0;
     if (screenMoving() && (mode == LIST || mode == LIBRARY_LIST) && millis() - movingAt > 25) { movingAt = millis(); dirty = true; }
+    if (mode == LIST && listNew && !game.on) { loadLists(); dirty = true; }
+    if (mode == LIST && tab == GET) listRefresh();
+    if (game.on && !game.over) {
+        Game::Event e = game.step(dt); dirty = true;
+        if (e == Game::FISH) soundPlay(S_TAB);
+        if (e == Game::CRASH) { soundPlay(S_BACK); if (game.best > prefs.getInt("best")) prefs.putInt("best", game.best); }
+    }
     static uint32_t busyAt = 0;
     if (mode == WORKING && millis() - busyAt > 40) { busyAt = millis(); dirty = true; awake = millis(); }
     static uint32_t batAt = 0; static bool told = false;
     if (millis() - batAt > 1000) { batAt = millis(); battery(); }
-    if (bat < 0 && !told && mode == LIST && millis() > 6000) {
+    if (bat < 0 && !told && !game.on && mode == LIST && millis() > 6000) {
         told = true; say("On the cable", "The battery is full, or the power switch is off. It only charges with the switch on.");
     }
     static uint32_t slowAt = 0; static bool wifiWas = false;
@@ -800,7 +853,7 @@ void loop() {
     // Charging picture: right after you plug in, or when nobody pressed a key for 20 seconds
     static bool was = false; static uint32_t drawn = 0;
     uint32_t idle = millis() - awake;
-    bool may = charging && mode == LIST;
+    bool may = charging && mode == LIST && !game.on;
     if (!tank && may && (idle > 20000 || (!was && idle > 2000))) { tank = true; tankAt = millis(); }
     if (tank && !may && tankTest < 0) { tank = false; dirty = true; }
     was = charging;
