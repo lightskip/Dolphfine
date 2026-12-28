@@ -15,8 +15,8 @@ M5 Demo | m5stack/M5Cardputer-UserDemo | *Adv*0x0.bin | What was on it when new
 Game Station | geo-tp/Cardputer-Game-Station-Emulators | CardputerGameStation*.bin | NES, SNES, Game Boy, Sega
 Ultimate Remote | geo-tp/Ultimate-Remote | *cardputer_adv.bin | TV remote, 636 brands
 Plai | d4rkmen/plai | Plai_*_full.bin | Meshtastic chat, no phone
-Tiny AI | therezor/cardputer-ai | cardputer_ai_*_full.bin | Small chatbot, no internet
 NucleoOS | indecenti/NucleoOs | nucleoos-latest.bin | Small OS, use it by browser
+Tiny AI | therezor/cardputer-ai | cardputer_ai_*_full.bin | Small chatbot, no internet
 Glide Synth | CHARL3X/GLIDE-Synth-Cardputer-ADV | GLIDE.bin | Play music on the keys
 Web Radio | cyberwisk/M5Cardputer_WebRadio | M5Cardputer_WebRadio.bin | Radio, station_list.txt on SD
 Area512 | engneer-hamachan/area512 | Area512Adv.bin | Write Ruby and Python
@@ -41,8 +41,8 @@ Hazke | therezor/hazke | hazke-*-cardputer.bin | Trade and fight in space
 Bitmap16 | bradmcnally/bitmap16dx | bitmap16dx-*.bin | Draw pixel art
 Terrarium | kariagepompadour/SOUND-TERRARIUM | *.merged.bin | Grow a tiny world with sound
 PC Screen | Zeloksa/WiFi-Remote-Display-ADV | *.merged.bin | View your PC screen over Wi-Fi
-Studio | YONGHU-YUAN/cardputer-studio | cardputer-studio-*.bin | Synth, sampler and recorder
 GPS Map | lunarc3/CardputerGPSMap | gpsmap_*.bin | Offline map, needs GPS
+Studio | YONGHU-YUAN/cardputer-studio | cardputer-studio-*.bin | Synth, sampler and recorder
 Tamaputer | mindovermiles262/tamaputer | tamaputer-*.bin | Pet game, own ROM on SD
 Ember | HorseyofCoursey/EMBER | ember-cardputer-adv.bin | Play MP3 and FLAC music
 Chess | kaini-industries/cardputer-chess | *-m5-burner.bin | vs AI, a friend, or puzzles
