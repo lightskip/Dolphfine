@@ -9,9 +9,11 @@ struct Key {
     KeyCode code = K_NONE;
     char ch = 0;          // the letter, also filled for the arrow keys (; , . /)
     uint32_t at = 0;      // micros() when the key went down, used to measure the delay
+    bool again = false;   // the key is held down and repeats
 };
 
 bool keysBegin();
 Key keysRead();           // K_NONE when nothing happened
 void keysInject(Key k);   // used by tools/remote.py to press keys from the PC
+extern uint64_t keysDown, keysSeen;   // every key as one bit, row * 14 + column. For the check-up
 bool keysHeld();          // any arrow or delete key currently held?

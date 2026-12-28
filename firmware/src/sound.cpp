@@ -7,7 +7,10 @@
 
 constexpr uint8_t VOLUME = 0xA7;   // loudness: 0xBF = full, every 2 steps down = 1 dB quieter
 
-static i2s_chan_handle_t out = nullptr;
+static i2s_chan_handle_t out = nullptr, ear = nullptr;
+static SemaphoreHandle_t gate = nullptr;                // nobody plays while the microphone gets switched
+static volatile float steady = 0;
+static void send(const void* b, size_t n) { size_t w; xSemaphoreTake(gate, portMAX_DELAY); if (out) i2s_channel_write(out, b, n, &w, 200); xSemaphoreGive(gate); }
 static QueueHandle_t wish = nullptr;
 static volatile bool on = false;
 
@@ -16,8 +19,13 @@ static void player(void*) {
     static int16_t b[160 * 3 * 2];
     uint8_t s;
     while (true) {
-        xQueueReceive(wish, &s, portMAX_DELAY);
+        if (!xQueueReceive(wish, &s, steady > 0 ? 0 : portMAX_DELAY)) {
+            static float at = 0;
+            for (int k = 0; k < 480; k++) { b[k * 2] = b[k * 2 + 1] = sinf(at) * 9000; at += 6.2831853f * steady / 48000; if (at > 6.2831853f) at -= 6.2831853f; }
+            send(b, sizeof b); continue;
+        }
     again:
+        if (s >= SOUND_COUNT) continue;                 // only woken up for a tone
         const int8_t* p = SOUND_DATA + SOUND_START[s];
         int n = SOUND_START[s + 1] - SOUND_START[s], last = 0;
         for (int i = 0; i < n && on; i += 160) {
@@ -27,28 +35,46 @@ static void player(void*) {
                 for (int j = 1; j <= 3; j++) b[(k * 3 + j - 1) * 2] = b[(k * 3 + j - 1) * 2 + 1] = last + (v - last) * j / 3;
                 last = v;
             }
-            size_t w; i2s_channel_write(out, b, m * 12, &w, 200);
+            send(b, m * 12);
             if (xQueueReceive(wish, &s, 0)) goto again;
         }
     }
 }
 
-void soundBegin() {
+// Opens the sound chip (ES8311). Values from M5Stack's own M5Unified library (MIT).
+static bool open(bool listen) {
+    if (out) { i2s_channel_disable(out); i2s_del_channel(out); out = nullptr; }
+    if (ear) { i2s_channel_disable(ear); i2s_del_channel(ear); ear = nullptr; }
     i2s_chan_config_t c = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
     c.dma_desc_num = 3; c.dma_frame_num = 240;          // only 15 ms waiting in line, so sounds feel instant
     c.auto_clear = true;                                // silence when nothing plays
-    if (i2s_new_channel(&c, &out, nullptr)) return;
+    if (i2s_new_channel(&c, &out, listen ? &ear : nullptr)) return false;
     i2s_std_config_t s = {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(48000),
         .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
-        .gpio_cfg = {.mclk = I2S_GPIO_UNUSED, .bclk = GPIO_NUM_41, .ws = GPIO_NUM_43, .dout = GPIO_NUM_42, .din = I2S_GPIO_UNUSED, .invert_flags = {}},
+        .gpio_cfg = {.mclk = I2S_GPIO_UNUSED, .bclk = GPIO_NUM_41, .ws = GPIO_NUM_43, .dout = GPIO_NUM_42, .din = listen ? GPIO_NUM_46 : I2S_GPIO_UNUSED, .invert_flags = {}},
     };
-    if (i2s_channel_init_std_mode(out, &s) || i2s_channel_enable(out)) { out = nullptr; return; }
-    // Wake up the sound chip (ES8311). Values from M5Stack's own M5Unified library (MIT).
-    static const uint8_t SET[][2] = {{0x00, 0x80}, {0x01, 0xB5}, {0x02, 0x18}, {0x0D, 0x01}, {0x12, 0x00}, {0x13, 0x10}, {0x32, VOLUME}, {0x37, 0x08}};
-    for (auto& r : SET) { Wire.beginTransmission(0x18); Wire.write(r[0]); Wire.write(r[1]); Wire.endTransmission(); }
+    if (i2s_channel_init_std_mode(out, &s) || (ear && i2s_channel_init_std_mode(ear, &s)) || i2s_channel_enable(out) || (ear && i2s_channel_enable(ear))) return false;
+    static const uint8_t SPEAK[][2] = {{0x00, 0x80}, {0x01, 0xB5}, {0x02, 0x18}, {0x0D, 0x01}, {0x0E, 0x6A}, {0x12, 0x00}, {0x13, 0x10}, {0x32, VOLUME}, {0x37, 0x08}};
+    static const uint8_t HEAR[][2] = {{0x01, 0xBF}, {0x0E, 0x02}, {0x14, 0x18}, {0x17, 0xBF}, {0x1C, 0x6A}};
+    bool ok = true;
+    auto set = [&](const uint8_t* r) { Wire.beginTransmission(0x18); Wire.write(r[0]); Wire.write(r[1]); ok &= Wire.endTransmission() == 0; };
+    for (auto& r : SPEAK) set(r);
+    if (listen) for (auto& r : HEAR) set(r);
+    return ok;
+}
+void soundBegin() {
+    gate = xSemaphoreCreateMutex();
+    if (!open(false) && !out) return;
     wish = xQueueCreate(1, 1);
     xTaskCreatePinnedToCore(player, "sound", 3072, nullptr, 3, nullptr, 0);
 }
+bool soundEar(bool v) { if (!gate) return false; xSemaphoreTake(gate, portMAX_DELAY); bool ok = open(v); xSemaphoreGive(gate); return ok; }
+int soundHear(int16_t* o, int most) {
+    static int16_t b[480]; size_t n; int have = 0;
+    while (ear && have + 240 <= most && !i2s_channel_read(ear, b, sizeof b, &n, 0) && n == sizeof b) for (int i = 0; i < 240; i++) o[have++] = b[i * 2];
+    return have;
+}
+void soundTone(float hz) { steady = hz; if (wish && hz > 0) { uint8_t x = SOUND_COUNT; xQueueOverwrite(wish, &x); } }
 void soundOn(bool v) { on = v; }
 void soundPlay(Sound s) { if (on && wish) { uint8_t x = s; xQueueOverwrite(wish, &x); } }

@@ -46,6 +46,19 @@ bool sdBegin() {
     return true;
 }
 
+String radioName() {                             // asks the radio for its name, then sends it back to sleep
+    pinMode(3, OUTPUT); digitalWrite(3, LOW); delay(2); digitalWrite(3, HIGH);
+    pinMode(6, INPUT_PULLUP); for (int i = 0; i < 50 && digitalRead(6); i++) delay(1);
+    if (digitalRead(6)) return "";               // nobody there, or it never gets ready
+    char n[17] = {}; static const uint8_t ASK[4] = {0x1D, 0x03, 0x20, 0x00};
+    sdSpi.beginTransaction(SPISettings(2000000, MSBFIRST, SPI_MODE0));
+    digitalWrite(5, LOW); for (uint8_t a : ASK) sdSpi.transfer(a); for (int i = 0; i < 16; i++) n[i] = sdSpi.transfer(0); digitalWrite(5, HIGH);
+    delayMicroseconds(100);
+    digitalWrite(5, LOW); sdSpi.transfer(0x84); sdSpi.transfer(0); digitalWrite(5, HIGH);
+    sdSpi.endTransaction();
+    return strncmp(n, "SX12", 4) ? String() : String(n).substring(0, 6);
+}
+
 String saveName(const String& path) {
     String n = path.substring(path.lastIndexOf('/') + 1);
     if (n.endsWith(".bin")) n.remove(n.length() - 4);

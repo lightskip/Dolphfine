@@ -72,6 +72,16 @@ void wifiWarmUp() {
     busy = true;
     xTaskCreatePinnedToCore([](void*) { connectSaved(); busy = false; vTaskDelete(nullptr); }, "warm", 6144, nullptr, 1, nullptr, 0);
 }
+int wifiAir(uint8_t best[14]) {
+    job.step = "Listening";
+    xSemaphoreTake(lock(), portMAX_DELAY);
+    WiFi.persistent(false); WiFi.mode(WIFI_STA);
+    int n = WiFi.scanNetworks(); memset(best, 0, 14);
+    for (int i = 0; i < n; i++) { int ch = WiFi.channel(i); if (ch > 0 && ch < 14) best[ch] = max<int>(best[ch], constrain((WiFi.RSSI(i) + 95) * 100 / 60, 5, 100)); }
+    WiFi.scanDelete();
+    xSemaphoreGive(lock());
+    return n;
+}
 bool wifiScan(std::vector<Net>& out) {
     job.step = "Looking for Wi-Fi";
     xSemaphoreTake(lock(), portMAX_DELAY);

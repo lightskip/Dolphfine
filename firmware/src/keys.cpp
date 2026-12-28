@@ -10,6 +10,7 @@ static const char SHIFTED[4][15] = {"~!@#$%^&*()_+\b", "\tQWERTYUIOP{}|", "\1\2A
 
 static volatile uint32_t isrAt = 0;
 static bool shift = false;
+uint64_t keysDown = 0, keysSeen = 0;
 static Key held;
 static uint32_t nextRepeat = 0;
 static Key injected[32];
@@ -82,6 +83,7 @@ Key keysRead() {
         uint8_t v = e & 0x7F, u = v % 10, t = v / 10;
         if (u < 1 || u > 8 || t > 6) continue;
         uint8_t row = (u - 1) & 3, col = t * 2 + ((u - 1) >> 2);
+        uint64_t bit = 1ull << (row * 14 + col); if (down) { keysDown |= bit; keysSeen |= bit; } else keysDown &= ~bit;
         char c = (shift ? SHIFTED : MAP)[row][col];
         if (c == 2) { shift = down; continue; }
         if (c == 1) continue;             // fn, ctrl, opt, alt: not needed here
@@ -94,7 +96,7 @@ Key keysRead() {
     bool canRepeat = held.code == K_UP || held.code == K_DOWN || held.code == K_DEL;
     if (canRepeat && (int32_t)(millis() - nextRepeat) >= 0) {
         nextRepeat = millis() + REPEAT_NEXT_MS;
-        Key k = held; k.at = micros(); return k;
+        Key k = held; k.at = micros(); k.again = true; return k;
     }
     return {};
 }

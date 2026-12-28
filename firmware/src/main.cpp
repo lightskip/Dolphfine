@@ -7,6 +7,10 @@
 #include "list_data.h"
 #include "net.h"
 #include "screen.h"
+#include "charge.h"
+#include "check.h"
+#include "motion.h"
+#include "water.h"
 #include "sound.h"
 #include "webpage.h"
 #include <Preferences.h>
@@ -17,15 +21,18 @@
 Preferences prefs;                 // Dolphfine's own settings (separate from the firmwares')
 Job job;
 
-constexpr const char* VERSION = "1.3";
+constexpr const char* VERSION = "1.4";
 constexpr int PIN_LED = 21, PIN_BATTERY = 10;
 
-enum Mode { LIST, MENU, NETS, LIBRARY_LIST, WORKING, MESSAGE, INPUT_TEXT, WEB_PAGE };
+enum Mode { LIST, MENU, NETS, LIBRARY_LIST, WORKING, MESSAGE, INPUT_TEXT, WEB_PAGE, POWER, CHECKUP, PART };
 static Mode mode = LIST;
 static bool dirty = true, sdOk = false;
 enum Tab { APPS, EXPLORER, GET, SETUP };
 static int tab = APPS;
 static float tabGlide = 0, bob = 0, bobSpeed = 0;
+static int slideDir = 1; static uint32_t slideAt = 0, menuAt = 0, checkAt = 0;
+static uint8_t tween = 2; static const uint16_t TWEEN_MS[4] = {0, 140, 260, 520}; static const float TWEEN_GLIDE[4] = {1000, 34, 20, 9};     // off, fast, normal, slow
+   // the page that washes in, the little menu that opens
 static List lists[4], netList, lib;
 static std::vector<Net> nets;
 
@@ -52,7 +59,7 @@ static std::function<void()> queued;                     // waits until that one
 // flickers and the LED reads wrong colours. So: full power for a blink (0.4 ms), send the colour, dim again.
 static uint8_t level = 0;
 static void led() {
-    uint32_t v = LIGHT[prefs.getUChar("color", 1) % LIGHTS].rgb;               // 1 = light blue
+    uint32_t v = mode == PART && check.part == C_LIGHT ? checkLight() : LIGHT[prefs.getUChar("color", 1) % LIGHTS].rgb;               // 1 = light blue
     auto soft = [](uint8_t x) { return (uint8_t)(x * x / 255 * 2 / 5); };      // the eye sees dark tones too bright
     screenLight(255); delayMicroseconds(60);
     rgbLedWrite(PIN_LED, soft(v >> 16), soft(v >> 8), soft(v));
@@ -67,32 +74,30 @@ static void light() { light(LEVELS[prefs.getUChar("bright", 3) & 3]); }
 // -1 = we see the charger, not the battery: it is full, or the power switch is off (then it does not charge).
 // Measured: 4224 mV on the cable with the switch off. A battery alone stays below 4190.
 static int bat = 0; static float batMv = 0;
-// Is it filling up right now? No wire tells us. A PC we can see on the USB data lines. A wall charger only shows as a rising
-// voltage: on battery alone it never climbs 25 mV, unless the Wi-Fi just went off (then we start over).
-static bool charging = false;
-static void chargeWatch(bool steady) {
-    static float low = 0, high = 0; static bool rising = false, wifi = false, pc = false;
-    bool p = HWCDC::isPlugged();
-    if (!steady || p || pc || wifi != wifiConnected()) { low = high = batMv; rising = false; }
-    pc = p; wifi = wifiConnected();
-    if (!rising) { low = min(low, batMv); if (batMv - low > 25) { rising = true; high = batMv; } }
-    else { high = max(high, batMv); if (high - batMv > 20) { rising = false; low = batMv; } }
-    charging = bat >= 0 && (pc || rising);
-}
+static bool charging = false; static Charge charge;         // is it filling up right now? charge.cpp finds out
+// For the charging test: one reading every 2 seconds, the last 20 minutes. Remote key V sends them to the PC.
+static uint16_t mvLog[MV_LOG]; static uint32_t mvCount = 0; static bool mvMark = false;
 static void battery() {
-    static int count = 0; static bool pc = false;
+    static uint32_t busyAt = 0; static bool wifi = false;
     float now = 0;
     for (int i = 0; i < 16; i++) now += analogReadMilliVolts(PIN_BATTERY) * 2 / 16.0f;
-    if (fabsf(now - batMv) > 400 || pc != HWCDC::isPlugged()) count = 0;       // switch or cable moved: start over
-    pc = HWCDC::isPlugged();
-    count = min(count + 1, 20);
-    batMv += (now - batMv) / count;                                            // average of the last readings
-    // The charger lifts the voltage: 62 % on the cable was 50 % without it. Near full it pushes less, so take off less.
-    float lift = charging ? constrain((4190 - batMv) * 0.9f, 0.0f, 90.0f) : 0;
+    bool pc = HWCDC::isPlugged();
+    if (job.running || wifi != wifiConnected()) { wifi = wifiConnected(); busyAt = millis() | 1; }
+    if (!charge.smooth) charge.remember(prefs.getInt("mv"));
+    charge.step(now, pc, busyAt && millis() - busyAt < 60000, now > (bat < 0 ? 4170 : 4190));
+    batMv = charge.smooth; charging = charge.on;
+    static int count = 0; count++;
+    if (count > 20 && bat >= 0 && abs(prefs.getInt("mv") - (int)charge.bare()) > 15) prefs.putInt("mv", charge.bare());   // for the next start
+    // The charger lifts the voltage by about 110 mV. Near full it pushes less, so take off less.
+    float lift = charging ? constrain((4190 - batMv) * 0.9f, 0.0f, Charge::LIFT) : 0;
     float p = constrain((batMv - lift - 3300) / 8, 0.0f, 100.0f);
     int show = batMv > (bat < 0 ? 4170 : 4190) ? -1 : bat < 0 || count < 5 || fabsf(p - bat) >= 1 ? (int)lroundf(p) : bat;   // no jumping between two numbers
     if (show != bat) { bat = show; dirty = true; }
-    chargeWatch(count >= 20);
+    static bool skip = false;
+    if ((skip = !skip) && !mvMark) return;
+    mvLog[mvCount++ % MV_LOG] = (uint16_t)now | (charging ? MV_CHARGING : 0) | (pc ? MV_PC : 0) | (mvMark ? MV_MARK : 0);
+    mvMark = false;
+    if (mode == POWER) dirty = true;
 }
 
 // ---------- jobs ----------
@@ -153,6 +158,19 @@ static void openFolder(const String& dir, const String& select = "") {
     String r = loadedPath(); readyFile = "";
     for (auto& f : items) if (filesJoin(folder, f.name) == r) readyFile = f.name;
 }
+// What an app does, also when the file is called a bit differently than in our list ("Bruce 1.17", "My old Evil")
+static String aboutApp(const String& name) {
+    String n = name; n.toLowerCase(); size_t best = 0; String about;
+    if (n.startsWith("dolphfine")) { if (n.indexOf("chess") > 0) return "Alone, with a friend, or puzzles"; if (n.indexOf("sonar") > 0) return "Measures distance with sound"; }
+    for (auto& k : catalog) {
+        String w = k.name; w.toLowerCase();
+        for (int pass = 0; pass < 2; pass++) {                 // the whole name, or its first word if that is long enough to mean something
+            if (pass) { int e = 0; while (e < (int)w.length() && isalpha(w[e])) e++; w.remove(e); if (w.length() < 4) break; }
+            if (w.length() > best && n.indexOf(w) >= 0) { best = w.length(); about = k.about; }
+        }
+    }
+    return about;
+}
 static void loadLists() {
     // Get
     static size_t picks = 0;
@@ -179,8 +197,9 @@ static void loadLists() {
         return (x == ready) != (y == ready) ? x == ready : strcasecmp(appName(x).c_str(), appName(y).c_str()) < 0; });
     a.rows.clear();
     for (auto& f : files) {
-        auto k = std::find_if(catalog.begin(), catalog.end(), [&](const Fw& k) { return f.equalsIgnoreCase(targetOf(k)); });
-        a.rows.push_back({appName(f), k != catalog.end() ? k->about : String("On your SD card"), f == ready});
+        String name = appName(f), about = aboutApp(name);
+        if (!about.length()) { File x = SD.open(f); about = (x ? filesSize(x.size()) : String("File")) + " on your SD card"; }
+        a.rows.push_back({name, about, f == ready, picFor(name + " " + about)});
         if (a.rows.back().title == was) a.sel = a.rows.size() - 1;
     }
     a.empty = sdOk ? "No apps yet.\nPress Enter and\nget your first one." : "No SD card.\nPut one in and\npress Enter.";
@@ -205,7 +224,7 @@ static int setupSel = 0;
 static float setupScroll = 0;
 static SetupView setupView() {
     return {wifiConnected() ? wifiName() : wifiKnown() ? "saved" : "not set up", prefs.getUChar("bright", 3) & 3,
-            prefs.getUChar("color", 1) % LIGHTS, prefs.getBool("sound", true), prefs.getBool("auto"), (int)prefs.getInt("best")};
+            prefs.getUChar("color", 1) % LIGHTS, prefs.getBool("sound", true), prefs.getBool("auto"), (int)prefs.getInt("best"), tween};
 }
 
 // ---------- search ----------
@@ -326,8 +345,13 @@ static bool needCard(std::function<void()> then) {     // no card yet: look for 
     return false;
 }
 static void play(const String& f) {
-    if (isLoaded(f)) startLoadedFirmware();
-    auto go = [f] { busy(saveName(f), false, [f] { return installFirmware(f); }, [] { startLoadedFirmware(); }); };
+    auto dive = [f] {                                              // the water comes up, then it starts
+        String name = appName(f); Pic pic = picFor(name + " " + aboutApp(name)); soundPlay(S_START);
+        for (uint32_t from = millis(); millis() - from < 1100;) { paintDive((millis() - from) / 1000.0f, name, pic); screenPush(); }
+        startLoadedFirmware();
+    };
+    if (isLoaded(f)) dive();
+    auto go = [f, dive] { busy(saveName(f), false, [f] { return installFirmware(f); }, dive); };
     if (prefs.getBool("knows")) return go();
     say("Good to know", "To come back to Dolphfine, switch the Cardputer off and on again.", [go] { prefs.putBool("knows", true); go(); });
 }
@@ -424,6 +448,15 @@ static void gameKey(const Key& k) {
     else if (k.code == K_ENTER) playGame();
 }
 
+static int checkSel = 0;
+static void openPart(int p) {
+    if (p == C_BATTERY) { mode = POWER; return; }
+    if (p == C_CARD && !needCard([p] { openPart(p); })) return;
+    checkOpen((Part)p);
+    if (p == C_CARD) busy("SD card", true, checkCard, [] { mode = PART; });
+    else if (p == C_WIFI) busy("Wi-Fi", false, checkAir, [] { mode = PART; });
+    else { mode = PART; if (p == C_LIGHT) led(); }
+}
 static void setup_(int i) {
     dirty = true;
     switch (i) {
@@ -432,12 +465,14 @@ static void setup_(int i) {
         case 2: prefs.putUChar("color", (prefs.getUChar("color", 1) + 1) % LIGHTS); led(); break;
         case 3: { bool v = !prefs.getBool("sound", true); prefs.putBool("sound", v); soundOn(v); break; }
         case 4: prefs.putBool("auto", !prefs.getBool("auto")); break;
-        case 5: if (!needCard([] { setup_(5); })) break;
-                if (!wifiKnown()) { chooseWifi([] { setup_(5); }); break; }
+        case 5: tween = (tween + 1) % 4; prefs.putUChar("tween", tween); slideDir = 1; slideAt = millis(); break;      // and shows it right away
+        case 6: if (!needCard([] { setup_(6); })) break;
+                if (!wifiKnown()) { chooseWifi([] { setup_(6); }); break; }
                 busy("Web page", true, [] { return wifiOnline() && (webStart() || job.fail("Out of memory. Switch off and on.")); }, [] { mode = WEB_PAGE; dirty = true; });
                 break;
-        case 6: playGame(); break;
-        case 7: say("Help", String("Arrows: move.  Enter: do it.\nTyping finds a name.\nBack here: off and on.\nVersion ") + VERSION + " by @lightskip"); break;
+        case 7: playGame(); break;
+        case 8: checkAt = millis(); mode = CHECKUP; break;
+        case 9: say("Help", String("Arrows: move.  Enter: do it.\nTyping finds a name.\nBack here: off and on.\nVersion ") + VERSION + " by @lightskip"); break;
     }
 }
 
@@ -496,7 +531,7 @@ static void openAppMenu() {
     if (auto k = sourceOf(p)) { Fw fw = *k; menu.push_back({"Get newest", [fw] { get(fw); }}); }
     menu.push_back({"Show file", [p] { int a = p.lastIndexOf('/'); openFolder(a > 0 ? p.substring(0, a) : "/", p.substring(a + 1)); tab = EXPLORER; }});
     menu.push_back({"Delete", [p] { removeItem(p); }});
-    mode = MENU;
+    menuAt = millis(); mode = MENU;
 }
 static void openMenu() {
     menu.clear(); menuSel = 0;
@@ -531,7 +566,7 @@ static void openMenu() {
             if (SD.mkdir(filesFree(filesJoin(folder, n)))) refresh(n); else say("That did not work", "Could not make that folder.");
         });
     }});
-    mode = MENU;
+    menuAt = millis(); mode = MENU;
 }
 
 // ---------- keys ----------
@@ -556,6 +591,7 @@ static void jump(List& l, char ch) {
 }
 static void setTab(int t) {
     if (t < APPS || t > SETUP) return;
+    slideDir = t > tab ? 1 : -1; slideAt = millis();
     tab = t; bobSpeed += 30; dirty = true;
     if (tab == GET) wifiWarmUp();                       // so a download can start without waiting
 }
@@ -631,6 +667,21 @@ static void handleKey(const Key& k) {
         if (k.code == K_ENTER && onYes) { auto f = onYes; onYes = nullptr; mode = LIST; f(); }
         else if (k.code == K_ENTER || k.code == K_ESC || k.code == K_DEL) mode = LIST;
         break;
+    case POWER:
+        if (k.code == K_ESC || k.code == K_DEL) { mode = CHECKUP; checkFine |= 1 << C_BATTERY; }
+        else if (k.code == K_ENTER) mvMark = true;
+        break;
+    case CHECKUP: {
+        int by = k.code == K_LEFT ? -1 : k.code == K_RIGHT ? 1 : k.code == K_UP ? -4 : k.code == K_DOWN ? 4 : 0;
+        checkSel = (checkSel + by + PARTS) % PARTS;
+        if (k.code == K_ENTER) openPart(checkSel);
+        else if (k.code == K_ESC || k.code == K_DEL) mode = LIST;
+        break;
+    }
+    case PART:
+        if (k.code == K_ENTER && (check.part == C_CARD || check.part == C_WIFI)) { openPart(check.part); break; }
+        if (!checkKey(k)) { checkClose(); mode = CHECKUP; led(); } else if (check.part == C_LIGHT) led();
+        break;
     case WEB_PAGE:
         if (k.code == K_ESC || k.code == K_ENTER) { webStop(); mode = LIST; loadLists(); }
         break;
@@ -655,9 +706,9 @@ static void onKey(const Key& k) {
 
 // ---------- painting ----------
 
-static bool glide(float& v, float to, float dt) {
+static bool glide(float& v, float to, float dt, float speed = 22) {
     float d = to - v; if (d == 0) return false;
-    v = fabsf(d) < 0.012f ? to : v + d * min(1.0f, dt * 22);
+    v = fabsf(d) < 0.012f ? to : v + d * min(1.0f, dt * speed);
     return true;
 }
 static bool tank = false; static uint32_t tankAt = 0;   // the charging picture is on
@@ -684,7 +735,7 @@ static void paint() {
         if (tab == APPS) paintApps(lists[APPS], tabGlide, bob, "", bat);
         else paintExplorer(lists[EXPLORER], items, folder, readyFile, tabGlide, bob, "", bat);
         std::vector<const char*> names; for (auto& m : menu) names.push_back(m.name);
-        paintMenu(names, menuSel); break;
+        paintMenu(names, menuSel, (millis() - menuAt) / 1000.0f); break;
     }
     case NETS: paintList(netList, 0, 0, bob, "Enter: connect   esc: back", bat); break;
     case LIBRARY_LIST: paintList(lib, 0, 0, bob, hitHave() ? String("You have it. Enter: show it") : background ? String("Getting the newest list..") : String("Enter: get  >: star  Tab: ") + SORTS[libSort], bat); break;
@@ -692,9 +743,13 @@ static void paint() {
         paintProgress(title, job.cancel ? "Stopping" : (const char*)job.step, job.done, job.total, canPlay() ? "Enter: play   esc: stop" : canCancel ? "esc: stop" : "Keep it switched on");
         break;
     case MESSAGE: paintMessage(title, message, onYes ? "Enter: yes   esc: no" : "Enter: ok"); break;
+    case POWER: paintPower(mvLog, mvCount, (int)batMv, bat, charging, HWCDC::isPlugged(), "Enter: cable moved   esc: back"); break;
+    case CHECKUP: paintCheckup(checkSel, (millis() - checkAt) / 1000.0f); break;
+    case PART: paintPart(); break;
     case WEB_PAGE: { int n = webMoved(); paintWeb(webAddress(), webCode(), n ? String(n) + (n == 1 ? " file moved" : " files moved") : String("Same Wi-Fi needed"), "esc: close the page"); break; }
     case INPUT_TEXT: paintInput(title, inputText, "Enter: done   esc: back"); break;
     }
+    if (!game.on && !tank) { if (mode == LIST && slideAt && tween) paintSlide((millis() - slideAt) / (float)TWEEN_MS[tween], slideDir); paintLeap(); }
     uint32_t t1 = micros(); screenPush();
     paintUs = max(paintUs, t1 - t0); pushUs = max(pushUs, (uint32_t)micros() - t1);
 }
@@ -702,6 +757,7 @@ static void paint() {
 // ---------- remote control from the PC (tools/remote.py), for testing ----------
 
 static uint32_t holdPreview = 0;
+static float leanTest = 0, tiltX = 0, tiltY = 0, tiltZ = 0;
 static void tellCrash();
 static uint32_t latWorst = 0, latSum = 0, latCount = 0;
 static void remote() {
@@ -720,12 +776,15 @@ static void remote() {
             case 'S': Serial.write("PIC!"); { uint8_t* p = (uint8_t*)screenPixels(); for (size_t i = 0; i < 64800; ) i += Serial.write(p + i, min<size_t>(1024, 64800 - i)); } Serial.flush(); continue;
             case 'C': delay(2); tankTest = (Serial.read() - '0') * 11; tank = true; tankAt = millis(); continue;               // preview: C0..C9 charging picture
             case 'G': busy("Practice", true, [] { job.step = "Testing"; for (job.total = 600; job.done < 600 && !job.cancel; job.done = job.done + 1) delay(100); return job.done == 600 || job.fail(""); }, [] { mode = LIST; dirty = true; }); continue;   // a pretend download of a minute
+            case 'V': for (uint32_t i = mvCount > MV_LOG ? mvCount - MV_LOG : 0; i < mvCount; i++) { uint16_t v = mvLog[i % MV_LOG]; Serial.printf("%u %u %d %d %d\n", i * 2, v & MV_VALUE, !!(v & MV_CHARGING), !!(v & MV_PC), !!(v & MV_MARK)); } Serial.println("end"); continue;   // second, mV, charging, pc, mark
+            case 'J': leapT = 0; continue;                                                                                      // jump, dolphin
+            case 'Q': { delay(2); leanTest = (Serial.read() - '5') * 0.12f; continue; }                                         // Q0..Q9: pretend it is tilted, Q5 = flat
             case 'Z': WiFi.disconnect(); continue;                                                                             // pretend the Wi-Fi breaks
-            case 'P': paintSplash(); screenPush(); holdPreview = millis() + 2500; dirty = true; continue;                      // preview: start screen
+            case 'P': paintSplash(1); screenPush(); holdPreview = millis() + 2500; dirty = true; continue;                      // preview: start screen
             case 'W': paintProgress("Bruce", "Downloading", 2830000, 4564256, "esc: stop"); screenPush(); holdPreview = millis() + 2500; dirty = true; continue;
             case 'I':
-                Serial.printf("\nmode=%d tab=%d sd=%d wifi=%d heap=%u lowest=%u battery=%d%% %dmV pc=%d charging=%d paint=%u push=%u block=%u keys=%u avg=%.1fms worst=%.1fms spare=%u step=%s done=%u/%u err=%s\n", mode, tab, sdOk,
-                    wifiConnected(), ESP.getFreeHeap(), ESP.getMinFreeHeap(), bat, (int)batMv, HWCDC::isPlugged(), charging, paintUs, pushUs, ESP.getMaxAllocHeap(), latCount, latCount ? latSum / 1000.0 / latCount : 0, latWorst / 1000.0, job.spare, job.step, job.done, job.total, job.error.c_str());
+                Serial.printf("\nmode=%d tab=%d sd=%d wifi=%d heap=%u lowest=%u battery=%d%% %dmV pc=%d charging=%d ear=%d light=%u tilt=%.2f/%.2f/%.2f paint=%u push=%u block=%u keys=%u avg=%.1fms worst=%.1fms spare=%u step=%s done=%u/%u err=%s\n", mode, tab, sdOk,
+                    wifiConnected(), ESP.getFreeHeap(), ESP.getMinFreeHeap(), bat, (int)batMv, HWCDC::isPlugged(), charging, (int)check.hz, level, tiltX, tiltY, tiltZ, paintUs, pushUs, ESP.getMaxAllocHeap(), latCount, latCount ? latSum / 1000.0 / latCount : 0, latWorst / 1000.0, job.spare, job.step, job.done, job.total, job.error.c_str());
                 tellCrash();
                 latWorst = latSum = latCount = paintUs = pushUs = 0; continue;
             default: continue;
@@ -748,28 +807,57 @@ static void tellCrash() {
     Serial.println();
 }
 
+// The water gets its push from the hand that holds it. A hard shake makes the dolphin jump.
+static bool feels = false;
+static void feel(float dt) {
+    static uint32_t at = 0, shookAt = 0; static float lean = 0; static int shakes = 0;
+    if (feels && millis() - at >= 20) {
+        at = millis();
+        float ox = tiltX, oy = tiltY, oz = tiltZ;
+        if (motionRead(tiltX, tiltY, tiltZ)) {
+            float want = constrain(-tiltX / max(0.35f, sqrtf(tiltY * tiltY + tiltZ * tiltZ)), -0.6f, 0.6f);
+            if (fabsf(want - lean) > 0.025f) lean += (want - lean) * 0.35f;                // a hand is never quite still, that does not count
+            float jerk = fabsf(tiltX - ox) + fabsf(tiltY - oy) + fabsf(tiltZ - oz);
+            if (millis() - shookAt > 500) shakes = 0;
+            if (jerk > 1.3f) { shookAt = millis(); if (++shakes >= 4 && leapT < 0) { shakes = 0; leapT = 0; soundPlay(S_TAB); } }
+        }
+    }
+    water.step(dt, constrain(lean + leanTest, -0.6f, 0.6f));
+}
+// Shows the start picture until `until` milliseconds after `shown`. true = a key was pressed
+static bool splash(uint32_t shown, uint32_t until) {
+    uint32_t from = millis(), last = from; int out = 0;
+    while (millis() - shown < until || millis() - from < 700) {
+        if (keysRead().code != K_NONE) return true;
+        uint32_t now = millis(); float t = (now - from) / 1000.0f;
+        feel((now - last) / 1000.0f); last = now;
+        if (out < 3 && t > 0.08f + out * 1.0f) { water.push(out ? 200 : 150, out ? 9 : 16); out++; }     // it splashes when it comes up, then plays
+        paintSplash(t); screenPush();
+    }
+    return false;
+}
+
 void setup() {
     set_arduino_panic_handler(onCrash, nullptr);
     if (esp_reset_reason() == ESP_RST_POWERON) crash.magic = 0;
     Serial.setRxBufferSize(1024); Serial.setTxBufferSize(512);
     Serial.begin(115200); Serial.setTxTimeoutMs(200);
-    prefs.begin("dolphfine", false, "dolph");
+    prefs.begin("dolphfine", false, "dolph"); tween = prefs.getUChar("tween", 2) & 3;
     screenBegin();
-    paintSplash(); screenPush(); light();
+    paintSplash(0); screenPush(); light();
     uint32_t shown = millis();
     bool keys = keysBegin();
     soundBegin(); soundOn(prefs.getBool("sound", true)); soundPlay(S_START);
     analogSetPinAttenuation(PIN_BATTERY, ADC_11db); battery();
+    feels = motionBegin();
 
     if (prefs.getBool("auto") && somethingLoaded()) {                 // any key stops the auto start
-        bool stop = false;
-        while (millis() - shown < 1500 && !stop) { stop = keysRead().code != K_NONE; delay(2); }
-        if (!stop) startLoadedFirmware();
+        if (!splash(shown, 3000)) startLoadedFirmware();
     }
     libSort = prefs.getUChar("sort", 0) % 3;
     sdOk = sdBegin();
     loadLists();
-    while (millis() - shown < 1100 && keysRead().code == K_NONE) delay(2);
+    splash(shown, 3000);                                              // it loads faster, but it is too nice to miss. Any key skips it
     if (!keys) say("Keyboard problem", "The keyboard chip does not answer. Dolphfine is made for the Cardputer ADV.");
 }
 
@@ -780,12 +868,15 @@ void loop() {
     remote();
     for (Key k = keysRead(); k.code != K_NONE; k = keysRead()) {
         awake = millis();
-        if (sleepy || tank) {                                             // first key only wakes the screen
-            if (sleepy) light();
-            sleepy = tank = false; tankTest = -1; dirty = true; continue;
+        if (sleepy) { light(); sleepy = false; dirty = true; continue; }  // first key only wakes the screen
+        if (tank) {                                                       // the next one closes the charging picture
+            if (!k.again) { tank = false; tankTest = -1; dirty = true; }
+            continue;
         }
         if (!pressedAt) pressedAt = k.at;
+        int was = tab;
         onKey(k);
+        if (!k.again) water.push(screenTabX(), tab != was ? 7 : 3);
     }
     static bool rang = false;
     bool wait = game.on && !background;                                   // while you play, a finished download waits for you
@@ -804,7 +895,7 @@ void loop() {
         }
         awake = millis();
         bool quiet = rang; rang = false;
-        if (job.ok) { if (job.total && !quiet) soundPlay(S_DONE); onDone(); }
+        if (job.ok) { if (job.total) { if (!quiet) soundPlay(S_DONE); leapT = 0; } onDone(); }
         else if (job.error.length()) { if (!quiet) soundPlay(S_ERROR); say("That did not work", job.error); }
         else { mode = LIST; dirty = true; }
     }
@@ -813,12 +904,15 @@ void loop() {
     List& l = mode == NETS ? netList : mode == LIBRARY_LIST ? lib : lists[tab];
     if (mode == LIST || mode == NETS || mode == LIBRARY_LIST) {
         dirty |= glide(l.scroll, l.sel, dt);
-        dirty |= glide(tabGlide, tab, dt);
+        dirty |= glide(tabGlide, tab, dt, TWEEN_GLIDE[tween]);
         if (tab == SETUP) dirty |= glide(setupScroll, constrain(setupSel - 1, 0, SETTINGS - 3), dt);   // next row stays visible
         if (fabsf(bob) > 0.3f || fabsf(bobSpeed) > 2) {               // the dolphin bobs like on a spring
             bobSpeed += (-bob * 90 - bobSpeed * 7) * dt; bob += bobSpeed * dt; dirty = true;
         } else if (bob) { bob = bobSpeed = 0; dirty = true; }
     }
+    static uint32_t partAt = 0;
+    if (mode == PART) { checkStep(dt); if (millis() - partAt > 33) { partAt = millis(); dirty = true; } }
+    if (mode == POWER || mode == PART) awake = millis();                              // stays bright, so Enter always sets a mark
     if (mode == WEB_PAGE) {
         static int seen = 0; static String shown;
         if (webMoved() != seen || webCode() != shown) { seen = webMoved(); shown = webCode(); dirty = true; awake = millis(); }
@@ -843,6 +937,22 @@ void loop() {
     }
     static uint32_t slowAt = 0; static bool wifiWas = false;
     if (millis() - slowAt > 1000) { slowAt = millis(); if (wifiConnected() != wifiWas) { wifiWas = !wifiWas; dirty = true; } }
+
+    // Everything that moves by itself. It rests when the water is still, and when the screen is dimmed.
+    if (!sleepy || tank) feel(dt);
+    static uint32_t movedAt = 0, finAt = 0;
+    bool open = mode != WEB_PAGE && mode != POWER && mode != PART && mode != CHECKUP && !game.on && !tank && !sleepy;
+    if (leapT >= 0) {
+        float before = leapT; leapT += dt;
+        if (before < 0.05f && leapT >= 0.05f) water.push(46, 14);
+        if (before < 0.95f && leapT >= 0.95f) water.push(194, 14);
+        if (leapT > 1.75f) { leapT = -1; dirty = true; }
+    }
+    if (finX > -40) { finX += dt * 38; water.push(finX, 9 * dt); if (finX > 270) finX = -99; }
+    else if (mode == LIST && open && millis() - awake > 7000 && millis() - finAt > 25000) { finAt = millis(); finX = -20; }
+    if (millis() - slideAt < TWEEN_MS[tween] + 40 || (mode == CHECKUP && millis() - checkAt < 450) || millis() - menuAt < 200) dirty = true;
+    if (screenCharging != charging) { screenCharging = charging; dirty = true; }
+    if (open && (leapT >= 0 || finX > -40 || water.moving()) && millis() - movedAt > 33) { movedAt = millis(); dirty = true; }
 
     if (dirty && (!holdPreview || millis() > holdPreview)) {
         holdPreview = 0;

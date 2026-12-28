@@ -7,6 +7,7 @@ void wifiWarmUp();                                    // connect in the backgrou
 bool wifiKnown();                                     // any network saved?
 bool wifiConnected();
 String wifiName();
+int wifiAir(uint8_t best[14]);                        // job: networks around, and the strongest one on every channel, 0..100
 bool wifiScan(std::vector<Net>& out);                 // job
 bool wifiJoin(const String& ssid, const String& pw);  // job, saves it when it worked
 void wifiForget();

@@ -41,13 +41,14 @@ In the library: type to search. **Tab** changes the order (popular, newest, A to
 
 ### Setup
 
-Wi-Fi (only 2.4 GHz works), brightness, light color, sound, auto start, the game (jump over the buoys, catch the fish), and:
+Wi-Fi (only 2.4 GHz works), brightness, light color, sound, auto start, the speed of the tab animation (off, fast, normal, slow), the game (jump over the buoys, catch the fish), and:
 
 - **Web page**: manage the SD card from your phone or PC without a cable. Scan the picture with your phone, or type the address and the 4-digit code. Both have to be in the same Wi-Fi. It is only open while you see it on the Cardputer.
+- **Check-up**: try every part of the Cardputer: screen, keys, light, speaker, microphone, infrared, motion sensor, SD card, Wi-Fi, battery, and the radio and GPS of the LoRa cap. What works gets a green tick. Infrared can blink for your phone camera or switch a Samsung, LG or Sony TV on and off. In the keys test, hold esc to go back.
 
 **Auto start** on = the last firmware starts by itself. Press any key during the dolphin picture to stop that.
 
-While the battery fills up, a dolphin swims in water as high as your charge. Any key brings you back, after 20 seconds without a key it returns. With a wall charger it can take some minutes to show up.
+While the battery fills up, a dolphin swims in water as high as your charge. Any key brings you back, after 20 seconds without a key it returns. If the screen is dimmed, the first key only makes it bright, the second one brings you back. **Setup > Check-up > Battery** shows the battery voltage of the last minutes and if Dolphfine thinks it charges. With a wall charger it can take some minutes to show up.
 
 The screen gets darker after a minute to save battery. It never switches off by itself.
 
@@ -68,14 +69,23 @@ SD card
 
 When you switch from one firmware to another, its settings are saved to `saves` and come back next time. Those settings can include Wi-Fi passwords, so don't give the card away.
 
-## What is in version 1.3
+## What is in version 1.4
 
 | New | In plain words | State |
+|---|---|---|
+| Pictures | every app and every setting has its own little picture | works |
+| Tabs | the current one is big, the new page washes in like a wave, speed under Setup | works |
+| Living water | it sloshes when you tilt the Cardputer, shake it and a dolphin jumps | sensor works, tilting and shaking by hand not tested |
+| Check-up | try every part of the Cardputer, under Setup | works, TV codes not tested on a real TV |
+| Charging picture | only when it really charges, a dimmed screen needs one key more | works on a PC cable, wall charger tested with a recording |
+
+Since version 1.3:
+
+| What | In plain words | State |
 |---|---|---|
 | Bigger list | about 50 picks in Get, and the list stays fresh by itself | all files checked, the apps themselves not all started |
 | Game | jump over buoys and catch fish while something downloads, or under Setup | works |
 | Safer downloads | a broken download goes on where it stopped | works |
-| Charging picture | the water is as high as your charge | works on a PC cable, wall charger not tested |
 | No more flicker | the screen gets darker after a minute, but stays readable | works |
 
 Since version 1.2:
@@ -154,6 +164,8 @@ Edit a file, then double-click `build-and-flash.bat`. That's the whole loop. It 
 | the explorer | `files.cpp` |
 | the web page | `..\web\index.html` |
 | the keyboard | `keys.cpp` |
+| the tests under Check-up | `check.cpp`, pictures in `paint_check.cpp` |
+| the water | `water.cpp` |
 | the sounds | `..\..\sounds\make_sounds.py`, then run `firmware\tools\pack_sounds.py` |
 
 Good first try: open `screen.cpp`, find `WATER = rgb(0xB4E5FB)` and put in another colour.
@@ -175,4 +187,4 @@ MIT: use it, change it, share it, just keep the name @lightskip in it.
 
 ## Thanks to
 
-[Launcher](https://github.com/bmorcelli/Launcher) by bmorcelli for showing how this can work, and LauncherHub for the online library. [LovyanGFX](https://github.com/lovyan03/LovyanGFX) draws the screen and [ArduinoJson](https://arduinojson.org) reads GitHub's answers. The dolphin is a real one, photographed by NASA.
+[Launcher](https://github.com/bmorcelli/Launcher) by bmorcelli for showing how this can work, and LauncherHub for the online library. [LovyanGFX](https://github.com/lovyan03/LovyanGFX) draws the screen and [ArduinoJson](https://arduinojson.org) reads GitHub's answers. The settings for the sound chip and the motion sensor come from [M5Unified](https://github.com/m5stack/M5Unified) (MIT) and Bosch (BSD-3), see [THIRD-PARTY.md](THIRD-PARTY.md). The dolphin is a real one, photographed by NASA.

@@ -4,3 +4,6 @@ enum Sound : uint8_t { S_MOVE, S_TAB, S_ENTER, S_BACK, S_TOGGLE, S_DONE, S_ERROR
 void soundBegin();            // call after keysBegin (same wires to the chips)
 void soundOn(bool on);
 void soundPlay(Sound s);      // returns at once; a new sound cuts off the old one
+void soundTone(float hz);     // a steady tone, also when sounds are off. 0 = quiet
+bool soundEar(bool on);       // microphone on or off
+int soundHear(int16_t* out, int most);   // what it heard since last time, 48000 a second. 0 = nothing new
