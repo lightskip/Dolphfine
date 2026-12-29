@@ -1,4 +1,5 @@
 # Dolphfine list 1
+# newest: 1.6
 # Name | GitHub repo | release file | what it does
 # * matches any text. {v} is the version without v.
 # Apps marked off are checked again each week
