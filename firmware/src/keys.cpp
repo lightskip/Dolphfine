@@ -9,14 +9,25 @@ static const char MAP[4][15] = {"`1234567890-=\b", "\tqwertyuiop[]\\", "\1\2asdf
 static const char SHIFTED[4][15] = {"~!@#$%^&*()_+\b", "\tQWERTYUIOP{}|", "\1\2ASDFGHJKL:\"\n", "\1\1\1ZXCVBNM<>? "};
 
 static volatile uint32_t isrAt = 0;
-static bool shift = false;
+static bool shift = false, tapped = false, once = false;     // once: Aa was tapped, it counts for one letter
+bool keysTyping = false;
+bool keysCapital() { return keysTyping && (shift || once); }
 uint64_t keysDown = 0, keysSeen = 0;
 static Key held;
 static uint32_t nextRepeat = 0;
 static Key injected[32];
 static uint8_t injHead = 0, injTail = 0;
 
-static void IRAM_ATTR onKeyWire() { if (!isrAt) isrAt = micros() | 1; }
+#ifdef ARDUINO
+static TaskHandle_t waiting = nullptr;
+static void IRAM_ATTR onKeyWire() {
+    if (!isrAt) isrAt = micros() | 1;
+    BaseType_t now = pdFALSE; if (waiting) vTaskNotifyGiveFromISR(waiting, &now); portYIELD_FROM_ISR(now);
+}
+void keysWait(uint32_t ms) { waiting = xTaskGetCurrentTaskHandle(); if (digitalRead(PIN_INT) == HIGH) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ms)); }
+#else
+static void onKeyWire() { if (!isrAt) isrAt = micros() | 1; }
+#endif
 
 static void wr(uint8_t reg, uint8_t v) {
     Wire.beginTransmission(ADDR); Wire.write(reg); Wire.write(v); Wire.endTransmission();
@@ -64,9 +75,11 @@ void keysInject(Key k) {
     injected[injHead++ % 32] = k;
 }
 
-bool keysHeld() { return held.code != K_NONE; }
+static bool repeating = false;
+bool keysHeld() { return repeating; }
 
 Key keysRead() {
+    repeating = false;
     if (injTail != injHead) return injected[injTail++ % 32];
 
     static bool g0Was = false;            // the G0 button on top also works as Enter
@@ -84,11 +97,13 @@ Key keysRead() {
         if (u < 1 || u > 8 || t > 6) continue;
         uint8_t row = (u - 1) & 3, col = t * 2 + ((u - 1) >> 2);
         uint64_t bit = 1ull << (row * 14 + col); if (down) { keysDown |= bit; keysSeen |= bit; } else keysDown &= ~bit;
-        char c = (shift ? SHIFTED : MAP)[row][col];
-        if (c == 2) { shift = down; continue; }
+        if (!keysTyping) once = false;
+        char c = (shift || once ? SHIFTED : MAP)[row][col];
+        if (c == 2) { shift = down; if (down) tapped = true; else if (tapped) once = keysTyping && !once; continue; }
         if (c == 1) continue;             // fn, ctrl, opt, alt: not needed here
         if (!down) { held.code = K_NONE; continue; }
         Key k = translate(c); k.at = at;
+        tapped = once = false;
         held = k;
         nextRepeat = millis() + REPEAT_FIRST_MS;
         return k;
@@ -96,7 +111,7 @@ Key keysRead() {
     bool canRepeat = held.code == K_UP || held.code == K_DOWN || held.code == K_DEL;
     if (canRepeat && (int32_t)(millis() - nextRepeat) >= 0) {
         nextRepeat = millis() + REPEAT_NEXT_MS;
-        Key k = held; k.at = micros(); k.again = true; return k;
+        Key k = held; k.at = micros(); k.again = repeating = true; return k;
     }
     return {};
 }

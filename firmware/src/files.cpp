@@ -45,6 +45,19 @@ bool filesDelete(const String& path) {
     return f_unlink(real(path).c_str()) == FR_OK;
 }
 
+std::vector<String> linesRead(const char* file) {
+    std::vector<String> v;
+    if (SD.exists(file)) if (File f = SD.open(file)) while (f.available() && v.size() < 40) { String s = f.readStringUntil('\n'); s.trim(); if (s.length()) v.push_back(s); }
+    return v;
+}
+void linesWrite(const char* file, const std::vector<String>& v) { if (File f = SD.open(file, FILE_WRITE)) for (auto& s : v) f.println(s); }
+bool filesSpace(uint64_t& free, uint64_t& total) {
+    FATFS* fs; DWORD n;
+    if (f_getfree("0:", &n, &fs) != FR_OK) return job.fail("The SD card did not answer.");
+    free = (uint64_t)n * fs->csize * 512; total = (uint64_t)(fs->n_fatent - 2) * fs->csize * 512;
+    return true;
+}
+
 String filesFree(const String& path) {
     if (!SD.exists(path)) return path;
     int dot = path.lastIndexOf('.'); if (dot < path.lastIndexOf('/')) dot = path.length();

@@ -55,3 +55,7 @@ HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
 STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
 IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
+
+## SD card driver
+
+`firmware/lib/SD` is the SD library of [arduino-esp32](https://github.com/espressif/arduino-esp32) by Espressif Systems and others, Apache License 2.0 (see the top of its files). Three small changes in `sd_diskio.cpp`, marked with "Dolphfine", so cards that answer with 0 are accepted too. The idea comes from [Launcher](https://github.com/bmorcelli/Launcher) by bmorcelli (MIT).

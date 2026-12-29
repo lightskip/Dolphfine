@@ -2,7 +2,7 @@
 #include <Arduino.h>
 enum Sound : uint8_t { S_MOVE, S_TAB, S_ENTER, S_BACK, S_TOGGLE, S_DONE, S_ERROR, S_START, SOUND_COUNT };
 void soundBegin();            // call after keysBegin (same wires to the chips)
-void soundOn(bool on);
+void soundLoud(int level);    // 0 off, 1 quiet, 2 loud
 void soundPlay(Sound s);      // returns at once; a new sound cuts off the old one
 void soundTone(float hz);     // a steady tone, also when sounds are off. 0 = quiet
 bool soundEar(bool on);       // microphone on or off

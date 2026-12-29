@@ -16,4 +16,8 @@ bool keysBegin();
 Key keysRead();           // K_NONE when nothing happened
 void keysInject(Key k);   // used by tools/remote.py to press keys from the PC
 extern uint64_t keysDown, keysSeen;   // every key as one bit, row * 14 + column. For the check-up
-bool keysHeld();          // any arrow or delete key currently held?
+// While you type: tap Aa once and only the next letter is a capital, so one hand is enough.
+extern bool keysTyping;
+bool keysCapital();       // will the next letter be a capital?
+void keysWait(uint32_t ms);   // rests until a key moves, at most this long
+bool keysHeld();          // did the last key come from holding it down? The first press does not count

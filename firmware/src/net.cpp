@@ -1,10 +1,12 @@
 // Wi-Fi and GitHub. Everything in here runs on the second CPU core.
 #include "net.h"
+#include "files.h"
 #include "job.h"
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <SD.h>
 #include <WiFi.h>
+#include <algorithm>
 #include <esp_crt_bundle.h>
 #include <esp_http_client.h>
 #include <mbedtls/sha256.h>
@@ -32,7 +34,12 @@ static void saveNet(const String& ssid, const String& pw) {
 bool wifiKnown() { return prefs.getString("wifi").length(); }
 bool wifiConnected() { return WiFi.status() == WL_CONNECTED; }
 String wifiName() { return WiFi.SSID(); }
-void wifiForget() { prefs.remove("wifi"); WiFi.disconnect(true); }
+bool wifiIsSaved(const String& ssid) { for (auto& w : savedNets()) if (w.first == ssid) return true; return false; }
+void wifiForget(const String& ssid) {
+    String s; for (auto& w : savedNets()) if (w.first != ssid) s += w.first + "\n" + w.second + "\n";
+    prefs.putString("wifi", s);
+    if (WiFi.SSID() == ssid) WiFi.disconnect();
+}
 
 static bool waitConnected(uint32_t ms) {
     for (uint32_t t = millis(); millis() - t < ms && !job.cancel; delay(50)) if (wifiConnected()) return true;
@@ -45,17 +52,20 @@ static bool connectSaved() {
     bool ok = wifiConnected();
     auto nets = savedNets();
     if (!ok && !nets.empty()) {
-        WiFi.persistent(false); WiFi.mode(WIFI_STA); WiFi.setSleep(false);
+        WiFi.persistent(false); WiFi.mode(WIFI_STA);
         WiFi.begin(nets[0].first.c_str(), nets[0].second.c_str());
         ok = waitConnected(8000);
         if (!ok && !job.cancel) {                     // not here: look which of the others is around
             WiFi.disconnect();
-            int n = WiFi.scanNetworks();
-            for (int i = 0; i < n && !ok; i++) for (auto& w : nets) if (w.first == WiFi.SSID(i)) {
+            int n = WiFi.scanNetworks(false, true); bool hidden = false;
+            std::vector<String> seen; for (int i = 0; i < n; i++) { seen.push_back(WiFi.SSID(i)); hidden |= !seen.back().length(); }
+            auto go = [&](const std::pair<String, String>& w) {
                 WiFi.begin(w.first.c_str(), w.second.c_str());
-                if ((ok = waitConnected(8000))) saveNet(w.first, w.second);
-                break;
-            }
+                if ((ok = waitConnected(8000))) saveNet(w.first, w.second); else WiFi.disconnect();
+            };
+            for (auto& s : seen) for (auto& w : nets) if (!ok && !job.cancel && w.first == s) { go(w); break; }
+            // a hidden one is around: maybe it is one of ours
+            if (hidden) for (size_t i = 1; i < nets.size(); i++) if (!ok && !job.cancel && std::find(seen.begin(), seen.end(), nets[i].first) == seen.end()) go(nets[i]);
             WiFi.scanDelete();
         }
     }
@@ -72,6 +82,8 @@ void wifiWarmUp() {
     busy = true;
     xTaskCreatePinnedToCore([](void*) { connectSaved(); busy = false; vTaskDelete(nullptr); }, "warm", 6144, nullptr, 1, nullptr, 0);
 }
+void wifiFull(bool on) { WiFi.setSleep(!on); }
+void wifiRest() { if (!xSemaphoreTake(lock(), 0)) return; WiFi.disconnect(true); WiFi.mode(WIFI_OFF); xSemaphoreGive(lock()); }
 int wifiAir(uint8_t best[14]) {
     job.step = "Listening";
     xSemaphoreTake(lock(), portMAX_DELAY);
@@ -97,10 +109,11 @@ bool wifiScan(std::vector<Net>& out) {
     xSemaphoreGive(lock());
     return out.size() || job.fail("No Wi-Fi found. The Cardputer only sees 2.4 GHz networks.");
 }
+bool wifiJoinSaved(const String& ssid) { for (auto& w : savedNets()) if (w.first == ssid) return wifiJoin(ssid, w.second); return job.fail("This network is not saved."); }
 bool wifiJoin(const String& ssid, const String& pw) {
     job.step = "Connecting";
     xSemaphoreTake(lock(), portMAX_DELAY);
-    WiFi.persistent(false); WiFi.mode(WIFI_STA); WiFi.disconnect(); WiFi.setSleep(false);
+    WiFi.persistent(false); WiFi.mode(WIFI_STA); WiFi.disconnect();
     WiFi.begin(ssid.c_str(), pw.length() ? pw.c_str() : nullptr);
     bool ok = waitConnected(15000);
     if (ok) saveNet(ssid, pw); else WiFi.disconnect();
@@ -149,6 +162,12 @@ struct JsonFeed {
     size_t readBytes(char* out, size_t len) { size_t k = 0; for (int c; k < len && (c = read()) >= 0;) out[k++] = c; return k; }
 };
 
+static bool skipPast(JsonFeed& f, const char* what) {
+    int n = 0, ch;
+    while (what[n]) { if ((ch = f.read()) < 0) return false; n = ch == what[n] ? n + 1 : ch == what[0] ? 1 : 0; }
+    return true;
+}
+
 static bool matches(const char* p, const char* s) {     // * = anything, big/small letters don't matter
     if (!*p) return !*s;
     if (*p == '*') return matches(p + 1, s) || (*s && matches(p, s + 1));
@@ -170,42 +189,58 @@ static bool explain(Http& w) {
     return job.fail("No answer from the internet. Try again.");
 }
 
-static bool findNewest(const String& repo, const String& pattern, String& url, String& sha) {
-    JsonDocument filter, doc;
-    for (JsonObject o : {filter.to<JsonObject>()}) {
-        o["tag_name"] = true;
-        for (const char* k : {"name", "browser_download_url", "digest"}) o["assets"][0][k] = true;
-    }
-    Http w;
-    String api = "https://api.github.com/repos/" + repo + "/releases";
-    bool list = false;
-    if (!w.get(api + "/latest")) {
-        if (w.status != 404 || !w.get(api + "?per_page=1")) return explain(w);   // only test versions exist
-        list = true;
-        JsonDocument inner = filter; filter.clear(); filter[0] = inner;
-    }
-    JsonFeed feed{w};
-    if (deserializeJson(doc, feed, DeserializationOption::Filter(filter))) return job.fail("Could not read GitHub's answer. Try again.");
-    JsonObject rel = list ? doc[0].as<JsonObject>() : doc.as<JsonObject>();
+static String bare(const char* tag) { String v = tag; if (v.length() > 1 && tolower(v[0]) == 'v' && isdigit(v[1])) v.remove(0, 1); return v; }
+static String textValue(JsonFeed& f) {                  // "tag_name": "v1.2" -> v1.2
+    int ch; while ((ch = f.read()) == ' ') {}
+    if (ch != '"') return String();
+    String o; while ((ch = f.read()) >= 0 && ch != '"') if (o.length() < 60) o += (char)ch;
+    return o;
+}
+static String shortInfo(const String& date, uint32_t size) {   // "2026-12-28T.." -> "28.12.2026, 1.5 MB"
+    String o; if (date.length() >= 10) o = date.substring(8, 10) + "." + date.substring(5, 7) + "." + date.substring(0, 4);
+    if (size) o += (o.length() ? ", " : "") + filesSize(size);
+    return o;
+}
+// The next release in GitHub's answer. Some have over 60 files and a list of releases is more than 1 MB, so we look
+// at one file at a time and keep only the best one. false = no more releases. v.url empty = nothing for us in it.
+static bool nextRelease(JsonFeed& f, const String& pattern, Version& v) {
+    v = Version();
+    if (!skipPast(f, "\"tag_name\":")) return false;
+    v.name = bare(textValue(f).c_str());
+    if (!skipPast(f, "\"published_at\":")) return false;
+    String date = textValue(f); uint32_t size = 0; int best = -1;
+    if (!skipPast(f, "\"assets\":")) return false;
+    int ch; while ((ch = f.read()) == ' ') {}
+    if (ch != '[') return false;
+    JsonDocument filter; for (const char* k : {"name", "browser_download_url", "digest", "size"}) filter[k] = true;
+    do {
+        JsonDocument a;
+        if (deserializeJson(a, f, DeserializationOption::Filter(filter))) break;        // also when there are no files
+        const char* n = a["name"] | ""; int s = pattern.length() ? (matches(pattern.c_str(), n) ? 1 : -1) : score(n);
+        if (s > best) { best = s; v.url = a["browser_download_url"] | ""; v.sha = a["digest"] | ""; size = a["size"] | 0; }
+        while ((ch = f.read()) == ' ' || ch == '\n') {}
+    } while (ch == ',' && !job.cancel);
+    if (pattern.startsWith("https://")) { v.url = pattern; v.url.replace("{v}", v.name); v.sha = ""; size = 0; }
+    v.info = shortInfo(date, size);
+    return true;
+}
 
-    if (pattern.startsWith("https://")) {
-        String v = rel["tag_name"] | ""; if (v.startsWith("v")) v.remove(0, 1);
-        url = pattern; url.replace("{v}", v);
-        return true;
-    }
-    int best = -1;
-    for (JsonObject a : rel["assets"].as<JsonArray>()) {
-        const char* n = a["name"] | "";
-        int s = pattern.length() ? (matches(pattern.c_str(), n) ? 1 : -1) : score(n);
-        if (s > best) { best = s; url = a["browser_download_url"] | ""; sha = a["digest"] | ""; }
-    }
-    return best >= 0 || job.fail("The newest release has no file for the Cardputer.");
+static bool findNewest(const String& repo, const String& pattern, Version& v) {
+    Http w; String api = "https://api.github.com/repos/" + repo + "/releases";
+    if (!w.get(api + "/latest") && (w.status != 404 || !w.get(api + "?per_page=1"))) return explain(w);   // 404: only test versions exist
+    JsonFeed feed{w};
+    if (!nextRelease(feed, pattern, v)) return job.fail("Could not read GitHub's answer. Try again.");
+    return v.url.length() || job.fail("The newest release has no file for the Cardputer.");
 }
 
 static bool fetch(const String& url, const String& sha, const String& target) {
     Http w;
     if (!w.get(url)) return explain(w);
     job.done = 0; job.total = w.length > 0 ? w.length : 0;
+    if (job.total > 300000) {                                        // better now than after some minutes
+        uint64_t free = 0, all; job.step = "Checking the card";
+        if (filesSpace(free, all) && free < job.total + 100000ull) return job.fail("The SD card is full. Only " + filesSize(free) + " left.");
+    }
     job.step = "Downloading";
     String part = target + ".part";
     File f = SD.open(part, FILE_WRITE);
@@ -250,11 +285,36 @@ static bool fetch(const String& url, const String& sha, const String& target) {
 bool download(const String& repo, const String& pattern, const String& target) {
     if (!wifiOnline()) return false;
     job.step = "Asking GitHub";
-    String url, sha;
-    if (!findNewest(repo, pattern, url, sha)) return false;
+    Version v;
+    if (!findNewest(repo, pattern, v)) return false;
     if (job.cancel) return job.fail("");
-    return fetch(url, sha, target);
+    return fetch(v.url, v.sha, target);
 }
+
+// ---------- versions ----------
+
+bool newerThan(const String& a, const String& b) {
+    const char *x = a.c_str(), *y = b.c_str();
+    while (*x || *y) {
+        char *p, *q; long m = strtol(x, &p, 10), n = strtol(y, &q, 10);
+        if (m != n) return m > n;
+        if (p == x && q == y) return false;                 // not a number
+        x = *p == '.' ? p + 1 : p; y = *q == '.' ? q + 1 : q;
+    }
+    return false;
+}
+bool versionsGithub(const String& repo, const String& pattern, std::vector<Version>& out, int most) {
+    out.clear();
+    if (!wifiOnline()) return false;
+    job.step = "Searching";
+    Http w; if (!w.get("https://api.github.com/repos/" + repo + "/releases?per_page=" + most)) return explain(w);
+    JsonFeed feed{w}; Version v;
+    while ((int)out.size() < most && !job.cancel && nextRelease(feed, pattern, v)) if (v.url.length() && v.name.length()) out.push_back(v);
+    if (job.cancel) { out.clear(); return job.fail(""); }
+    return out.size() || job.fail("No versions with a file for the Cardputer.");
+}
+bool versionNewest(const String& repo, const String& pattern, Version& v) { if (!wifiOnline()) return false; job.step = "Asking GitHub"; return findNewest(repo, pattern, v); }
+bool downloadFile(const Version& v, const String& target) { return wifiOnline() && fetch(v.url, v.sha, target); }
 
 bool listUpdate() {
     const String fresh = String(LIST_FILE) + ".new";
@@ -274,11 +334,6 @@ static const String HUB = "https://api.launcherhub.net/firmwares?";
 static String clean(const char* s) {                 // our letters can only show plain ASCII
     String o; for (; *s; s++) if (*s >= ' ' && *s < 127) o += *s;
     o.trim(); return o;
-}
-static bool skipPast(JsonFeed& f, const char* what) {
-    int n = 0, ch;
-    while (what[n]) { if ((ch = f.read()) < 0) return false; n = ch == what[n] ? n + 1 : ch == what[0] ? 1 : 0; }
-    return true;
 }
 bool libraryUpdate(bool newest) {
     const char* target = libraryFile(newest);
@@ -315,6 +370,21 @@ bool libraryUpdate(bool newest) {
     if (!got) return job.fail("The library is empty right now. Try later.");
     SD.remove(target);
     return SD.rename(part, target) || job.fail("Could not write to the SD card.");
+}
+bool versionsLibrary(const String& id, std::vector<Version>& out) {
+    out.clear();
+    if (!wifiOnline()) return false;
+    job.step = "Searching";
+    JsonDocument filter; for (const char* k : {"version", "file", "published_at", "Fs"}) filter[k] = true;
+    Http w; if (!w.get(HUB + "fid=" + id)) return explain(w);
+    JsonFeed feed{w}; if (!skipPast(feed, "\"versions\":[")) return job.fail("Could not read the answer. Try again.");
+    do {
+        if (job.cancel) return job.fail("");
+        JsonDocument r; if (deserializeJson(r, feed, DeserializationOption::Filter(filter))) break;
+        String url = r["file"] | "";
+        if (url.startsWith("https://")) out.push_back({bare(r["version"] | "?"), shortInfo(r["published_at"] | "", r["Fs"] | 0), url, ""});
+    } while (feed.read() == ',' && out.size() < 20);
+    return out.size() || job.fail("This one has no file to download.");
 }
 bool libraryDownload(const String& id, const String& target) {
     if (!wifiOnline()) return false;

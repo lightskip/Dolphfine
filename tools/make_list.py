@@ -339,6 +339,13 @@ def update(raw):
             print("Search unavailable:", error)
     for row in rows:
         comments.append(("# off: " if row[0] in off else "") + " | ".join(row))
+    try:                                                    # Dolphfine sees here that there is a new Dolphfine
+        tag = release("lightskip/Dolphfine")[0].removeprefix("v")
+        if re.fullmatch(r"\d+(\.\d+)+", tag):
+            comments = [c for c in comments if not c.startswith("# newest: ")]
+            comments.insert(1, "# newest: " + tag)
+    except (Broken, OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as error:
+        print("Newest version unknown:", error)
     result = ("\n".join(comments) + "\n").encode("ascii")
     if len(result) >= 12000 or len(rows) > 60:
         raise ValueError("list too big")

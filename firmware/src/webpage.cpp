@@ -9,6 +9,7 @@
 #include <atomic>
 #include <esp_http_server.h>
 #include <esp_random.h>
+#include <sys/time.h>
 
 static httpd_handle_t server = nullptr;
 static char code[5] = "";
@@ -54,12 +55,15 @@ static esp_err_t page(httpd_req_t* r) {
 }
 static esp_err_t list(httpd_req_t* r) {
     if (!allowed(r)) return ESP_OK;
+    // The Cardputer has no clock of its own: the phone or PC tells it, so files get the right date.
+    timeval now = {(time_t)strtoul(param(r, "now").c_str(), nullptr, 10), 0};
+    if (time(nullptr) < 1700000000 && now.tv_sec > 1700000000) settimeofday(&now, nullptr);
     std::vector<FileItem> v; String dir = param(r, "dir");
     if (!goodPath(dir) || !filesList(dir, v)) return answer(r, "404 Not Found", "This folder is gone");
     httpd_resp_set_type(r, "application/json");
     String s = "[";
     for (size_t i = 0; i < v.size(); i++) {
-        JsonDocument d; d["n"] = v[i].name; d["s"] = v[i].size; if (v[i].folder) d["f"] = 1;
+        JsonDocument d; d["n"] = v[i].name; d["s"] = v[i].size; if (v[i].date) d["d"] = v[i].date; if (v[i].folder) d["f"] = 1;
         String one; serializeJson(d, one); if (i) s += ","; s += one;
         if (s.length() > 1000) { if (httpd_resp_send_chunk(r, s.c_str(), s.length())) return ESP_FAIL; s = ""; }
     }

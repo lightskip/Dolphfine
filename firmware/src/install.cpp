@@ -9,6 +9,7 @@
 // Dolphfine itself is never touched, and otadata stays blank until the very end.
 // So if the battery dies half way, you just end up back in Dolphfine.
 #include "install.h"
+#include "files.h"
 #include "job.h"
 #include <Preferences.h>
 #include <SD.h>
@@ -17,6 +18,7 @@
 #include <esp_flash.h>
 #include <esp_flash_internal.h>
 #include <esp_image_format.h>
+#include <esp_ota_ops.h>
 #include <esp_rom_crc.h>
 #include <esp_rom_md5.h>
 #include <nvs_flash.h>
@@ -41,7 +43,7 @@ bool sdBegin() {
     pinMode(5, OUTPUT); digitalWrite(5, HIGH);
     SD.end();
     sdSpi.begin(40, 39, 14, 12);
-    if (!SD.begin(12, sdSpi, 25000000, "/sd", 6) && !SD.begin(12, sdSpi, 10000000, "/sd", 6)) return false;
+    if (!SD.begin(12, sdSpi, 25000000, "/sd", 6) && !SD.begin(12, sdSpi, 10000000, "/sd", 6) && !SD.begin(12, sdSpi, 4000000, "/sd", 6)) return false;
     SD.mkdir(DIR); SD.mkdir(SAVES);
     return true;
 }
@@ -82,6 +84,11 @@ String loadedPath() {
     String s = prefs.getString("loaded"); return s.substring(0, s.indexOf('|'));
 }
 void firmwareMoved(const String& from, const String& to) {
+    for (const char* file : {PINS, RECENT}) {                       // still on top under its new name
+        auto v = linesRead(file); bool hit = false;
+        for (auto& p : v) if (p.equalsIgnoreCase(from)) { p = to; hit = true; }
+        if (hit) linesWrite(file, v);
+    }
     String a = saveName(from), b = saveName(to), s = prefs.getString("loaded");
     if (a != b && SD.exists(String(SAVES) + "/" + a) && !SD.exists(String(SAVES) + "/" + b)) SD.rename(String(SAVES) + "/" + a, String(SAVES) + "/" + b);
     if (!s.startsWith(from + "|")) return;
@@ -133,7 +140,7 @@ static bool makePlan(File& f, Plan& p) {
         uint32_t want = 0; int biggest = -1;
         for (auto& t : table) {
             // nvs, otadata, phy and coredump (sub types 0..3) are ours or not needed
-            if (t.type != 1 || (t.sub <= 3 && strncmp(t.label, "nvs", 16) == 0) || t.sub == 0 || t.sub == 1 || t.sub == 3) continue;
+            if (t.type != 1 || strncmp(t.label, "dolph", 16) == 0 || (t.sub <= 3 && strncmp(t.label, "nvs", 16) == 0) || t.sub == 0 || t.sub == 1 || t.sub == 3) continue;
             uint32_t inFile = t.off < f.size() ? min<uint32_t>(t.size, f.size() - t.off) : 0;
             t.size = (t.size + SECTOR - 1) & ~(SECTOR - 1);
             p.data.push_back({t, t.off, inFile});
@@ -215,6 +222,23 @@ static String savePath(const String& name, const Entry& e) {
     return String(SAVES) + "/" + name + "/" + label + "-" + String(e.size / 1024) + "k.sav";
 }
 
+// An app gets the same room for its files as last time, if that is possible. Otherwise they could not come back.
+static void keepSizes(Plan& p, const String& name) {
+    std::vector<FileItem> saved; if (!filesList(String(SAVES) + "/" + name, saved)) return;
+    for (auto& d : p.data) {
+        if (SD.exists(savePath(name, d.e))) continue;
+        String full = savePath(name, d.e), start = full.substring(full.lastIndexOf('/') + 1); start.remove(start.lastIndexOf('-') + 1);
+        uint32_t end = p.data.back().e.off + p.data.back().e.size, best = 0;
+        for (auto& s : saved) if (s.name.startsWith(start) && s.name.endsWith("k.sav")) {
+            uint32_t size = strtoul(s.name.c_str() + start.length(), nullptr, 10) * 1024;
+            if (size > best && size % SECTOR == 0 && size >= d.fileLen && end - d.e.size + size <= FLASH_END) best = size;
+        }
+        if (!best) continue;
+        d.e.size = best;
+        uint32_t next = p.data[0].e.off; for (auto& x : p.data) { x.e.off = next; next += x.e.size; }
+    }
+}
+
 static bool saveCurrent() {
     String old = prefs.getString("name");
     if (!somethingLoaded() || !old.length()) return true;
@@ -276,6 +300,8 @@ static bool install(const String& path) {
     if (!makePlan(f, p)) return false;
     String sig = signature(path), name = saveName(path), nvsSave = String(SAVES) + "/" + name + "/settings.sav";
 
+    keepSizes(p, name);
+
     WiFi.mode(WIFI_OFF);
     nvs_flash_deinit();
     esp_flash_set_dangerous_write_protection(esp_flash_default_chip, false);   // allows writing the table
@@ -307,7 +333,50 @@ static bool install(const String& path) {
     return true;
 }
 
+// ---------- a new Dolphfine moves in ----------
+// The new version gets copied into the place for apps and started from there, like any app. It sees that, copies
+// itself over the old one and restarts. If the power goes away in the middle, the old place is broken, so the
+// bootloader starts the one in the app place again and it simply tries once more.
+
+constexpr uint32_t HOME = 0x10000, HOME_SIZE = 0x18C000;
+bool isGuest() { return esp_ota_get_running_partition()->address == APP; }
+void goHome() { esp_flash_erase_region(nullptr, OTADATA, 0x2000); prefs.end(); SD.end(); esp_restart(); }
+bool moveIn() {
+    job.step = "Moving in";
+    esp_partition_pos_t here{APP, HOME_SIZE}, home{HOME, HOME_SIZE}; esp_image_metadata_t meta{};
+    if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &here, &meta)) return job.fail("The update is damaged.");
+    uint32_t len = (meta.image_len + SECTOR - 1) & ~(SECTOR - 1);
+    if (len > HOME_SIZE) return job.fail("The update is too big.");
+    buf = (uint8_t*)heap_caps_malloc(BUF, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    if (!buf) return job.fail("Out of memory. Switch off and on.");
+    esp_flash_set_dangerous_write_protection(esp_flash_default_chip, false);
+    bool ok = false;
+    for (int tries = 0; tries < 3 && !ok; tries++) {
+        job.done = 0; job.total = len;
+        ok = true;
+        for (uint32_t i = 0; ok && i < len; i += BUF) {
+            uint32_t n = min(BUF, len - i);
+            ok = !esp_flash_erase_region(nullptr, HOME + i, n) && !esp_flash_read(nullptr, buf, APP + i, n) && !esp_flash_write(nullptr, buf, HOME + i, n);
+            job.done = i + n;
+        }
+        ok = ok && !esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &home, &meta);
+    }
+    free(buf); buf = nullptr;
+    if (!ok) return job.fail("The copy did not work. Switch off and on, it tries again.");
+    prefs.remove("loaded"); prefs.remove("name");                          // the app place is free again
+    if (SD.exists(UPDATE_FILE)) SD.remove(UPDATE_FILE);
+    esp_flash_erase_region(nullptr, OTADATA, 0x2000);
+    return true;
+}
+
+bool startFresh(const String& path) {
+    String dir = String(SAVES) + "/" + saveName(path);
+    if (prefs.getString("name") == saveName(path)) { prefs.remove("loaded"); prefs.remove("name"); }      // or its settings would be saved again
+    return !SD.exists(dir) || filesDelete(dir);
+}
+
 bool installFirmware(const String& path) {
+    if (isGuest()) return job.fail("Switch off and on first.");        // we run from the place for apps, this would erase us
     buf = (uint8_t*)heap_caps_malloc(BUF, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     if (!buf) return job.fail("Out of memory. Switch off and on.");
     bool ok = install(path);

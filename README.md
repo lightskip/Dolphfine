@@ -10,11 +10,11 @@ A light blue launcher for the M5Stack Cardputer ADV, by @lightskip.
 
 | Key | Does |
 |---|---|
-| Arrows | move, left and right switch tabs |
+| Arrows | move, left and right switch tabs (left of Apps is Setup) |
 | Enter | open the little menu, or do it |
 | esc | back |
 | Del | delete |
-| Tab | small menu (Apps, Explorer), change the order (library) |
+| Tab | small menu with more |
 | any letter | jump to a name, or search |
 
 **To get back to Dolphfine from any firmware: switch the Cardputer off and on.**
@@ -23,11 +23,11 @@ Is a name too long? Stay on it for a second and it slides past.
 
 ### Apps
 
-Everything you can start, and nothing else. **Enter starts it.** The first start copies it into the Cardputer (some seconds), after that it starts at once. Tab opens a small menu: Start, Get newest, Show file, Delete.
+Everything you can start, and nothing else. **Enter starts it.** The first start copies it into the Cardputer (some seconds), after that it starts at once. Tab opens a small menu, there you can also keep an app on top (it gets a star), get an older version, show all apps as **tiles**, sort them by last used, or **start fresh** (forget everything this app saved). **1 to 9** jumps to that app. Press 1 to 9 during the dolphin picture and it starts right away.
 
 ### Explorer
 
-Your whole SD card, like the Windows Explorer. Enter opens a folder, or a small menu for a file: Start, Copy, Cut, Paste, Rename, Delete, Details. esc goes one folder up. Any `.bin` in any folder can be started from here.
+Your whole SD card, like the Windows Explorer. Enter opens a folder, or a small menu for a file: Start, Copy, Cut, Paste, Rename, Delete, Details. esc goes one folder up. Any `.bin` in any folder can be started from here. Text files (`.txt`, `.md`, `.log`, `.json` and more) have **Read** in their menu, pictures (`.jpg`, `.png`, `.bmp`) have **Look at it**. **Card space** tells you how much room is left.
 
 ### Get
 
@@ -37,20 +37,31 @@ The picks stay fresh by themselves: when you open Get with Wi-Fi, Dolphfine quie
 
 Boring download? Press **Enter** and play until it is done. If the connection breaks, the download goes on where it stopped.
 
-In the library: type to search. **Tab** changes the order (popular, newest, A to Z). **Right arrow** gives a star, and starred ones stay on top.
+The newest version has a problem? **Tab**, then **Older versions**. An older one gets its own name, so both can stay.
+
+In the library: type to search. **Tab** opens the menu: older versions, order (popular, newest, A to Z). **Right arrow** gives a star, and starred ones stay on top.
 
 ### Setup
 
 Wi-Fi (only 2.4 GHz works), brightness, light color, sound, auto start, the speed of the tab animation (off, fast, normal, slow), the game (jump over the buoys, catch the fish), and:
 
+- **Look**: light blue, night, or high contrast (black, white, yellow).
+- **Text size**: normal or big.
+- **Motion**: how fast things move. *Still* switches off the water, the jumps and the sliding pages.
+- **Sound**: off, quiet, loud.
+- **Dim after**: the screen gets darker after 1 minute, 5 minutes or never.
+- **Auto update**: after the start Dolphfine looks for a new version of itself and asks if you want it. **Update** looks right now. If the power goes off in the middle, it simply goes on at the next start.
+- **Wi-Fi**: saved networks connect without typing, Del forgets one. A hidden network? Pick *Other network* at the end of the list and type its name.
 - **Web page**: manage the SD card from your phone or PC without a cable. Scan the picture with your phone, or type the address and the 4-digit code. Both have to be in the same Wi-Fi. It is only open while you see it on the Cardputer.
 - **Check-up**: try every part of the Cardputer: screen, keys, light, speaker, microphone, infrared, motion sensor, SD card, Wi-Fi, battery, and the radio and GPS of the LoRa cap. What works gets a green tick. Infrared can blink for your phone camera or switch a Samsung, LG or Sony TV on and off. In the keys test, hold esc to go back.
+
+**Typing with one hand:** tap the Aa key once and the next letter is a capital. No need to hold it. In Setup, a letter jumps to the next setting that starts with it.
 
 **Auto start** on = the last firmware starts by itself. Press any key during the dolphin picture to stop that.
 
 While the battery fills up, a dolphin swims in water as high as your charge. Any key brings you back, after 20 seconds without a key it returns. If the screen is dimmed, the first key only makes it bright, the second one brings you back. **Setup > Check-up > Battery** shows the battery voltage of the last minutes and if Dolphfine thinks it charges. With a wall charger it can take some minutes to show up.
 
-The screen gets darker after a minute to save battery. It never switches off by itself.
+The screen gets darker after a minute to save battery (change it with *Dim after*). It never switches off by itself.
 
 ## Where things are saved
 
@@ -62,14 +73,45 @@ SD card
    ├─ Bruce.bin          a firmware
    ├─ list.txt           the newest picks for Get
    ├─ my-list.txt        projects you added yourself
-   ├─ favourites.txt     your stars
+   ├─ favourites.txt     your stars in the library
+   ├─ on-top.txt         apps you keep on top
+   ├─ recent.txt         apps you started last
    ├─ library.txt        the online list, so it opens without internet
    └─ saves              settings of each firmware
 ```
 
 When you switch from one firmware to another, its settings are saved to `saves` and come back next time. Those settings can include Wi-Fi passwords, so don't give the card away.
 
-## What is in version 1.4
+## What is in version 1.6
+
+| New | In plain words | State |
+|---|---|---|
+| Updates itself | looks for a new Dolphfine, asks, installs it | installing works, also after a cut in the middle. Loading a new version from GitHub can only be tested with the next one |
+| Older versions | go back when the newest one has a problem | the list works, loading an old one not tested |
+| Tiles, last used | more ways to show your apps | works |
+| Pictures | look at jpg, png and bmp files | works, but not with "progressive" JPGs |
+| Start with 1 to 9 | during the dolphin picture | not tested by hand |
+| Card space | see how much room is left | works |
+| Start fresh | forget everything one app saved | not tested |
+| Saved Wi-Fi | connects without typing, Del forgets it | not tested by hand |
+| Web page | dark mode, edit text, look at pictures, several files at once, search and sort | works from the PC, phone not tested |
+| More SD cards | some good cards were not found before | needs such a card to test |
+| Cooler and quicker | the chip rests when nothing moves, lists load twice as fast, tabs go round the corner | works |
+
+## What came in version 1.5
+
+| New | In plain words | State |
+|---|---|---|
+| Looks | night and high contrast, next to light blue | works |
+| Big text | bigger names, menus and key hints | works. Check-up and the tab names stay small |
+| Still | no water, jumps or sliding pages. Long names and the download picture still move | works |
+| Keep on top | your favourite apps come first | works, also after renaming |
+| Read | open text files on the Cardputer | works |
+| Loud sound, Dim after, hidden Wi-Fi | more choice in Setup | the choices work, joining a real hidden network not tested |
+| One-hand capitals | tap Aa, then the letter | tested on the PC, not by hand |
+| Tidier | Setup shows whole rows, Get shows pictures, "On the cable" comes only once | works |
+
+## What came in version 1.4
 
 | New | In plain words | State |
 |---|---|---|
@@ -156,7 +198,7 @@ Edit a file, then double-click `build-and-flash.bat`. That's the whole loop. It 
 
 | I want to change... | File in `firmware\src` |
 |---|---|
-| the list under Get | `catalog.h` (copy a line, change it) |
+| the list under Get | `..\..\list.txt` (copy a line, change it) |
 | colours, sizes, how it looks | `screen.cpp` |
 | what a key does | `main.cpp` |
 | Wi-Fi and downloads | `net.cpp` |
@@ -168,7 +210,7 @@ Edit a file, then double-click `build-and-flash.bat`. That's the whole loop. It 
 | the water | `water.cpp` |
 | the sounds | `..\..\sounds\make_sounds.py`, then run `firmware\tools\pack_sounds.py` |
 
-Good first try: open `screen.cpp`, find `WATER = rgb(0xB4E5FB)` and put in another colour.
+Good first try: open `screen.cpp`, find `LOOK[LOOKS]` and put in another colour. `python tools\contrast.py` tells you if the text is still easy to read.
 
 ## How it works, short
 

@@ -18,7 +18,7 @@ def shot(s, path, tries=3):
     Image.fromarray(rgb).resize((960, 540), Image.NEAREST).save(path); print('saved', path)
 
 if __name__ == '__main__':
-    s = serial.Serial(); s.port = sys.argv[1]; s.baudrate = 115200; s.timeout = .1; s.dtr = True; s.rts = False; s.open()
+    s = serial.Serial(); s.port = sys.argv[1]; s.baudrate = 115200; s.timeout = .1; s.write_timeout = 5; s.dtr = True; s.rts = False; s.open()
     time.sleep(.2)
     for a in sys.argv[2].split():
         k, _, v = a.partition(':')

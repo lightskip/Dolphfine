@@ -5,7 +5,8 @@
 #include <Wire.h>
 #include <driver/i2s_std.h>
 
-constexpr uint8_t VOLUME = 0xA7;   // loudness: 0xBF = full, every 2 steps down = 1 dB quieter
+constexpr uint8_t QUIET = 0xA7, LOUD = 0xB7;   // 0xBF = full, every 2 steps down = 1 dB quieter
+static volatile uint8_t volume = QUIET;
 
 static i2s_chan_handle_t out = nullptr, ear = nullptr;
 static SemaphoreHandle_t gate = nullptr;                // nobody plays while the microphone gets switched
@@ -55,11 +56,12 @@ static bool open(bool listen) {
         .gpio_cfg = {.mclk = I2S_GPIO_UNUSED, .bclk = GPIO_NUM_41, .ws = GPIO_NUM_43, .dout = GPIO_NUM_42, .din = listen ? GPIO_NUM_46 : I2S_GPIO_UNUSED, .invert_flags = {}},
     };
     if (i2s_channel_init_std_mode(out, &s) || (ear && i2s_channel_init_std_mode(ear, &s)) || i2s_channel_enable(out) || (ear && i2s_channel_enable(ear))) return false;
-    static const uint8_t SPEAK[][2] = {{0x00, 0x80}, {0x01, 0xB5}, {0x02, 0x18}, {0x0D, 0x01}, {0x0E, 0x6A}, {0x12, 0x00}, {0x13, 0x10}, {0x32, VOLUME}, {0x37, 0x08}};
+    static const uint8_t SPEAK[][2] = {{0x00, 0x80}, {0x01, 0xB5}, {0x02, 0x18}, {0x0D, 0x01}, {0x0E, 0x6A}, {0x12, 0x00}, {0x13, 0x10}, {0x37, 0x08}};
     static const uint8_t HEAR[][2] = {{0x01, 0xBF}, {0x0E, 0x02}, {0x14, 0x18}, {0x17, 0xBF}, {0x1C, 0x6A}};
     bool ok = true;
     auto set = [&](const uint8_t* r) { Wire.beginTransmission(0x18); Wire.write(r[0]); Wire.write(r[1]); ok &= Wire.endTransmission() == 0; };
     for (auto& r : SPEAK) set(r);
+    const uint8_t v[2] = {0x32, volume}; set(v);
     if (listen) for (auto& r : HEAR) set(r);
     return ok;
 }
@@ -76,5 +78,8 @@ int soundHear(int16_t* o, int most) {
     return have;
 }
 void soundTone(float hz) { steady = hz; if (wish && hz > 0) { uint8_t x = SOUND_COUNT; xQueueOverwrite(wish, &x); } }
-void soundOn(bool v) { on = v; }
+void soundLoud(int v) {
+    on = v; volume = v == 2 ? LOUD : QUIET;
+    Wire.beginTransmission(0x18); Wire.write(0x32); Wire.write(volume); Wire.endTransmission();
+}
 void soundPlay(Sound s) { if (on && wish) { uint8_t x = s; xQueueOverwrite(wish, &x); } }

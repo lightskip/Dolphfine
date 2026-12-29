@@ -2,34 +2,57 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dolphfine</title>
 <style>
-:root{--sky:#e9f8ff;--water:#b4e5fb;--deep:#93d5f6;--ink:#06264d;--soft:#235e8c}
+:root{color-scheme:light dark;--sky:#e9f8ff;--water:#b4e5fb;--ink:#06264d;--soft:#1d5580;--fish:#14478a;--go:#06264d;--on:#fff;--card:#fff;--bar:#06264d}
+@media(prefers-color-scheme:dark){:root{--sky:#071a30;--water:#0d3354;--ink:#e6f6ff;--soft:#a5cfea;--fish:#5fa8dc;--go:#a9e0fb;--on:#06264d;--card:#1b4a70;--bar:#020c18}}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;min-height:100vh;background:var(--sky);color:var(--ink);font:17px/1.35 Arial,Helvetica,sans-serif;overflow-x:hidden}
 #sea{position:fixed;left:0;right:0;bottom:0;height:62vh;background:var(--water);transition:height .4s;z-index:-2}
 #sea:before{content:"";position:absolute;left:0;right:0;top:-9px;height:10px;background:radial-gradient(circle at 20px 14px,var(--water) 13px,transparent 14px) 0 0/40px 10px}
-#dolphin{position:fixed;right:3vw;bottom:62vh;margin:0 0 -52px;font:700 7px/7.4px "Courier New",monospace;color:#14478a;transition:bottom .4s;z-index:-1;user-select:none}
-main{max-width:760px;margin:0;padding:18px 5vw 90px}
+#dolphin{position:fixed;right:3vw;bottom:62vh;margin:0 0 -52px;font:700 7px/7.4px "Courier New",monospace;color:var(--fish);transition:bottom .4s;z-index:-1;user-select:none}
+main{max-width:760px;margin:0;padding:18px 5vw 110px}
 h1{font-size:clamp(38px,9vw,68px);line-height:.95;letter-spacing:-.03em;margin:0 0 118px}
 #path{font-size:21px;font-weight:700;margin:0 0 10px;word-break:break-word}
-button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;text-align:left}
-button:focus-visible,label:focus-within,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
-#path button{font-weight:700;text-decoration:underline;text-underline-offset:4px;min-height:32px}
-.big{display:inline-block;background:var(--ink);color:#fff;padding:12px 18px;border-radius:6px;font-weight:700;margin:0 8px 14px 0}
+button,select,input,textarea{font:inherit;color:inherit}
+button{border:0;background:none;padding:0;cursor:pointer;text-align:left}
+:focus-visible,label:focus-within{outline:3px solid var(--ink);outline-offset:2px}
+#path button{font-weight:700;text-decoration:underline;text-underline-offset:4px;min-height:44px}
+.big{display:inline-block;background:var(--go);color:var(--on);padding:12px 18px;border-radius:6px;font-weight:700;margin:0 8px 14px 0;cursor:pointer}
 .big input{position:absolute;opacity:0;width:1px;height:1px}
+#tools{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 14px}
+#tools label{color:var(--soft);font-size:15px;flex:1 1 130px}
+#tools label:focus-within{outline:0}
+#tools input,#tools select{display:block;width:100%;height:44px;padding:0 10px;margin-top:3px;font-size:17px;color:var(--ink);background:var(--card);border:1px solid var(--soft);border-radius:6px}
 ul{list-style:none;margin:0;padding:0}
 li{border-top:1px solid var(--soft)}
 .row{display:flex;width:100%;min-height:50px;align-items:center;gap:14px;padding:8px 2px}
-.row b{font-weight:400;flex:1;overflow-wrap:anywhere}.folder b{font-weight:700}
+.row b{font-weight:400;flex:1;overflow-wrap:anywhere}.folder b,.open .row b{font-weight:700}
 .row span{color:var(--soft);font-size:15px;white-space:nowrap}
-.open .row b{font-weight:700}
 .acts{display:flex;flex-wrap:wrap;gap:8px;padding:0 0 14px}
-.acts button{background:#fff;border-radius:6px;padding:10px 16px;min-height:44px}
-.acts .go{background:var(--ink);color:#fff}
-#note{position:fixed;left:0;right:0;bottom:0;background:var(--ink);color:#fff;padding:14px 5vw;min-height:50px}
-#note:empty{display:none}
+.acts button{background:var(--card);border-radius:6px;padding:10px 16px;min-height:44px}
+.acts .go{background:var(--go);color:var(--on)}
+#queue{margin:0 0 20px}
+h2{font-size:19px;margin:0 0 8px}
+#queue li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:8px 2px}
+#queue li div{flex:1;min-width:0;overflow-wrap:anywhere}
+#queue small{display:block;color:var(--soft);font-size:15px}
+#queue .bad small{color:var(--ink);font-weight:700}
+progress{display:block;width:100%;height:8px;margin:5px 0;accent-color:var(--go)}
+#queue .acts{padding:0}
+#note{position:fixed;left:0;right:0;bottom:0;background:var(--bar);color:#fff;padding:14px 5vw;overflow-wrap:anywhere}
+#note:empty,#say:empty{padding:0}
 #ask{display:none}.locked #ask{display:block}.locked #files{display:none}
-#ask input{font:700 46px Arial;width:4.2em;letter-spacing:.14em;padding:6px 12px;border:0;border-radius:6px;color:var(--ink);display:block;margin:10px 0}
+#ask input{font:700 46px Arial;width:4.2em;letter-spacing:.14em;padding:6px 12px;border:1px solid var(--soft);border-radius:6px;background:var(--card);color:var(--ink);display:block;margin:10px 0}
+#ask label:focus-within{outline:0}
+dialog{width:min(900px,96vw);height:92vh;height:92dvh;max-width:none;max-height:none;padding:14px;border:0;border-radius:8px;background:var(--sky);color:var(--ink)}
+dialog[open]{display:flex;flex-direction:column;gap:10px}
+dialog::backdrop{background:#020c18cc}
+dialog h2{margin:0;overflow-wrap:anywhere}
+dialog .acts{padding:0}
+#text{flex:1;min-height:0;width:100%;resize:none;padding:10px;font:16px/1.4 Consolas,Menlo,monospace;background:var(--card);border:1px solid var(--soft);border-radius:6px}
+#pic{flex:1;min-height:0;width:100%;object-fit:contain}
 body.drop{box-shadow:inset 0 0 0 8px var(--ink)}
+@media(max-width:940px){#dolphin{position:absolute;top:24px;bottom:auto!important;margin:0}}   /* no room beside the list: next to the name, never behind text */
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head>
 <body class="locked">
@@ -37,45 +60,125 @@ body.drop{box-shadow:inset 0 0 0 8px var(--ink)}
 <main><h1>Dolphfine</h1>
 <form id="ask"><label>Type the four digits from the Cardputer's screen
 <input id="code" inputmode="numeric" autocomplete="off" maxlength="4" pattern="[0-9]{4}" required></label><button class="big">Open the SD card</button></form>
-<div id="files"><p id="path"></p>
+<div id="files"><nav id="path" aria-label="Folder"></nav>
 <label class="big">Add files<input id="pick" type="file" multiple></label><button class="big" id="mk">New folder</button>
-<ul id="list"></ul></div></main>
+<section id="queue" aria-label="Uploads" hidden><h2 id="qt"></h2><ul id="ql"></ul><div class="acts"><button id="again">Try all again</button><button id="stop">Cancel all</button><button id="tidy">Hide the list</button></div></section>
+<div id="tools"><label>Search in this folder<input id="find" type="search" autocomplete="off"></label><label>Sort by<select id="sort"><option value="n">Name</option><option value="d">Newest</option><option value="s">Biggest</option></select></label></div>
+<ul id="list" aria-label="Files"></ul></div></main>
 <div id="note" role="status"></div>
+<dialog id="view" aria-labelledby="vt"><h2 id="vt"></h2><textarea id="text" aria-labelledby="vt" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea><img id="pic" alt=""><div id="say" role="status"></div><div class="acts"><button class="go" id="save">Save</button><button id="shut">Close</button></div></dialog>
 <script>
-const $=i=>document.getElementById(i),E=encodeURIComponent;let code='',dir='/Dolphfine',busy=0;
+const $=i=>document.getElementById(i),E=encodeURIComponent,B=document.body,MAX=32768;
+let code='',dir='/Dolphfine',items=[],turn=0,queue=[],busy=0,now=null,file=null,was='',crlf=0,stopLoad=null;
 const size=n=>n<1024?n+' B':n<1048576?Math.round(n/1024)+' KB':(n/1048576).toFixed(1)+' MB';
 const join=(d,n)=>d=='/'?'/'+n:d+'/'+n;
-const note=t=>$('note').textContent=t||'';
-const level=p=>{const h=62+p*30+'vh';$('sea').style.height=h;$('dolphin').style.bottom=h};
-async function call(url,method){const r=await fetch(url,{method:method||'GET',headers:{'X-Code':code}}).catch(()=>{throw Error('The Cardputer does not answer. Is the web page still open on it?')});
- if(r.status==403){document.body.classList.add('locked');$('code').value='';$('code').focus();throw Error('Wrong code. Look at the screen again.')}
+const day=d=>d>>9>30?new Date(1980+(d>>9),(d>>5&15)-1,d&31).toLocaleDateString([],{day:'numeric',month:'short',year:'numeric'}):'';
+const note=(t,bad)=>{const n=$($('view').open?'say':'note');n.setAttribute('aria-live',bad?'assertive':'polite');n.textContent=t||''};
+const still=matchMedia('(prefers-reduced-motion:reduce)');
+const level=p=>{const h=62+(still.matches?0:p*30)+'vh';$('sea').style.height=h;$('dolphin').style.bottom=h};
+const lock=()=>{B.classList.add('locked');$('code').value='';$('code').focus()};
+// The same rules as in the firmware, so you know before anything is sent.
+const check=n=>{n=n.trim();if(!n||/[\\/:*?"<>|\x00-\x1f]|\.\.|\.$/.test(n))throw Error('This name does not work. Leave out \\ / : * ? " < > | and dots at the end.');return n};
+const fits=u=>{if(u.length>500||u.split(/[?&]/).some(x=>x.length>395||unescape(x).length>220))throw Error('The name and its folders are too long.');return u};
+async function call(url,method,signal){const r=await fetch(fits(url),{method:method||'GET',headers:{'X-Code':code},signal}).catch(e=>{throw signal&&signal.aborted?e:Error('The Cardputer does not answer. Is the web page still open on it?')});
+ if(r.status==403){if(!$('view').open)lock();throw Object.assign(Error('Wrong code. Look at the screen again.'),{locked:1})}
  if(!r.ok)throw Error(await r.text());return r}
 const act=(what,path,to)=>call('/do?what='+what+'&path='+E(path)+(to?'&to='+E(to):''),'POST');
-const run=f=>async(...a)=>{try{await f(...a)}catch(e){note(e.message)}};
+const run=f=>async(...a)=>{try{return await f(...a)}catch(e){if(e.name!='AbortError')note(e.message,1)}};
 function el(tag,cls,text){const x=document.createElement(tag);if(cls)x.className=cls;if(text)x.textContent=text;return x}
-const load=run(async d=>{const items=await(await call('/list?dir='+E(d))).json();dir=d;document.body.classList.remove('locked');
- const p=$('path');p.textContent='';let at='';const step=(t,to)=>{const b=el('button','',t);b.onclick=()=>load(to);p.append(b)};
- step('SD card','/');for(const s of d.split('/').filter(Boolean)){at+='/'+s;p.append(' > ');step(s,at)}
- const l=$('list');l.textContent='';if(!items.length)l.append(el('li','','This folder is empty.'));
- for(const f of items){const li=el('li',f.f?'folder':''),b=el('button','row'),path=join(d,f.n);b.append(el('b','',f.n),el('span','',f.f?'folder':size(f.s)));li.append(b);l.append(li);
-  b.onclick=()=>{if(li.querySelector('.acts')){li.querySelector('.acts').remove();li.className=f.f?'folder':'';return}
-   document.querySelectorAll('.acts').forEach(x=>{x.parentNode.classList.remove('open');x.remove()});li.classList.add('open');
-   const a=el('div','acts'),add=(t,fn,c)=>{const k=el('button',c,t);k.onclick=run(fn);a.append(k)};
-   if(f.f)add('Open',()=>load(path),'go');
-   else{if(/\.bin$/i.test(f.n))add('Start on Cardputer',async()=>{await act('start',path);note(f.n+' starts now. This page is closed.')},'go');
-    add('Download',()=>{location.href='/file?path='+E(path)+'&code='+code})}
-   add('Rename',async()=>{const n=prompt('New name',f.n);if(n&&n!=f.n){await act('rename',path,join(d,n.trim()));load(d)}});
-   add('Delete',async()=>{if(confirm('Delete '+f.n+(f.f?' and everything in it':'')+'?')){await act('delete',path);note(f.n+' is deleted.');load(d)}});
-   li.append(a)}}});
-const send=(f,i,n)=>new Promise((ok,no)=>{const x=new XMLHttpRequest;x.open('PUT','/file?path='+E(join(dir,f.name)));x.setRequestHeader('X-Code',code);
- x.upload.onprogress=e=>{level(e.loaded/e.total);note(f.name+': '+Math.round(e.loaded/e.total*100)+'%'+(n>1?' ('+i+' of '+n+')':''))};
- x.onload=()=>x.status==200?ok():no(Error(x.responseText||'The upload broke off'));x.onerror=()=>no(Error('The upload broke off'));x.send(f)});
-const upload=run(async files=>{if(busy||!files.length)return;busy=1;let i=0;try{for(const f of files)await send(f,++i,files.length);note(files.length>1?files.length+' files are on the SD card.':files[0].name+' is on the SD card.')}finally{busy=0;level(0);load(dir)}});
-$('pick').onchange=e=>{upload([...e.target.files]).then(()=>e.target.value='')};
-$('mk').onclick=run(async()=>{const n=prompt('Name of the folder');if(n){await act('folder',join(dir,n.trim()));load(dir)}});
+
+const load=run(async d=>{const t=++turn;if(busy&&d!=dir)note('This opens as soon as the current file is sent.');
+ const got=await(await call('/list?dir='+E(d)+'&now='+Math.floor(Date.now()/1e3-new Date().getTimezoneOffset()*60))).json();if(t!=turn)return 1;
+ if(d!=dir)$('find').value='';dir=d;items=got;B.classList.remove('locked');
+ const p=$('path'),f=document.activeElement,held=p.contains(f)||$('list').contains(f)||$('ask').contains(f);p.textContent='';
+ let at='';const step=(t,to)=>{const b=el('button','',t);b.onclick=()=>go(to);p.append(b);return b};
+ let last=step('SD card','/');for(const s of d.split('/').filter(Boolean)){at+='/'+s;p.append(' > ');last=step(s,at)}
+ last.setAttribute('aria-current','page');show();if(held)last.focus({preventScroll:true});pump();return 1});
+const go=d=>{note();return load(d)};
+
+function show(){const q=$('find').value.trim().toLowerCase(),by=$('sort').value,l=$('list');l.textContent='';
+ const some=items.filter(f=>f.n.toLowerCase().includes(q)).sort((a,b)=>(b.f||0)-(a.f||0)||(by=='n'?0:(b[by]||0)-(a[by]||0))||a.n.localeCompare(b.n,undefined,{numeric:true,sensitivity:'base'}));
+ for(const f of some)l.append(line(f));
+ if(!some.length)l.append(el('li','row',items.length?'Nothing here has that name.':'This folder is empty.'));
+ if(items.length>=400)l.append(el('li','row','Only the first 400 are shown. Use more folders.'))}
+$('find').oninput=$('sort').onchange=show;
+
+function line(f){const li=el('li',f.f?'folder':''),b=el('button','row'),path=join(dir,f.n),d=dir;
+ b.append(el('b','',f.n),el('span','',f.f?'folder':[innerWidth>560&&day(f.d),size(f.s)].filter(Boolean).join(', ')));b.setAttribute('aria-expanded','false');li.append(b);
+ b.onclick=()=>{if(!busy)note();const mine=li.querySelector('.acts');
+  $('list').querySelectorAll('.acts').forEach(x=>{x.parentNode.classList.remove('open');x.previousSibling.setAttribute('aria-expanded','false');x.remove()});if(mine)return;
+  li.classList.add('open');b.setAttribute('aria-expanded','true');
+  const a=el('div','acts'),add=(t,fn,c)=>{const k=el('button',c,t);k.onclick=run(fn);a.append(k)};
+  if(f.f)add('Open',()=>go(path),'go');
+  else{if(/\.bin$/i.test(f.n))add('Start on Cardputer',async()=>{if(busy)throw Error('Wait until the upload is done, or cancel it.');await act('start',path);note(f.n+' starts now. This page is closed.')},'go');
+   if(/\.(jpe?g|png|bmp|gif|webp)$/i.test(f.n))add('Look at it',()=>picture(f,path),'go');
+   if(/\.(txt|md|json|ini|cfg|conf|csv|log|xml|html?|css|js|lua|py|sh|ya?ml|ir|sub|nfc|rfid)$|^[^.]+$/i.test(f.n))add('Read and edit',()=>edit(f,path),'go');
+   add('Download',()=>{const k=el('a');k.href='/file?path='+E(path)+'&code='+code;k.download=f.n;k.click()})}
+  add('Rename',async()=>{const n=prompt('New name',f.n);if(n&&n!=f.n){await act('rename',path,join(d,check(n)));load(d)}});
+  add('Delete',async()=>{if(confirm('Delete '+f.n+(f.f?' and everything in it':'')+'?')){await act('delete',path);note(f.n+' is deleted.');load(d)}});
+  li.append(a)};return li}
+
+// Pictures and text
+const dirty=()=>file&&$('text').value!=was;
+function open(f,text){file=null;$('vt').textContent=f.n;$('text').hidden=$('save').hidden=!text;$('text').value=was='';$('text').readOnly=true;$('pic').hidden=true;$('say').textContent='';$('view').showModal();
+ $('shut').focus();note(busy?'This opens as soon as the current file is sent.':'Loading, '+size(f.s));stopLoad=new AbortController;return stopLoad.signal}
+const get=(path,s)=>call('/file?path='+E(path),'GET',s);
+async function picture(f,path){const s=open(f),b=await(await get(path,s)).blob(),p=$('pic');if(s.aborted)return;
+ const x=f.n.split('.').pop().toLowerCase();p.alt=f.n;p.onload=()=>{note(p.naturalWidth+' x '+p.naturalHeight+', '+size(f.s))};p.onerror=()=>{p.hidden=true;note('This picture is broken or not a real picture.',1)};
+ p.hidden=false;p.src=URL.createObjectURL(new Blob([b],{type:'image/'+(x=='jpg'?'jpeg':x)}))}
+async function edit(f,path){if(f.s>MAX)throw Error('Only text up to 32 KB opens here. Download this one.');
+ const s=open(f,1),b=await(await get(path,s)).arrayBuffer();if(s.aborted)return;let t;
+ try{t=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(b);if(t.includes('\0'))throw 0}catch{$('text').hidden=$('save').hidden=true;throw Error('This is not plain text. Download it instead.')}
+ crlf=/\r\n/.test(t);const x=$('text');x.value=t;was=x.value;x.readOnly=false;file={path,d:dir};x.focus();x.setSelectionRange(0,0);x.scrollTop=0;note()}
+const save=run(async()=>{if(!file||$('save').disabled)return;const t=$('text').value,b=new Blob([crlf?t.replace(/\n/g,'\r\n'):t]);
+ if(b.size>MAX)throw Error('The text is too long now, 32 KB is the most.');
+ $('save').disabled=true;note(busy?'This is saved as soon as the current file is sent.':'Saving');
+ try{for(;;)try{await put(file.path,b);break}catch(e){const c=e.locked&&prompt('The code is a new one. Type the four digits from the screen.');if(!c)throw e;code=c.trim()}
+  was=t;note('Saved.');load(dir)}finally{$('save').disabled=false}});
+const shut=()=>{if(dirty()&&!confirm('Close without saving?'))return;$('view').close()};
+$('view').onclose=()=>{file=null;stopLoad.abort();const p=$('pic');if(p.src)URL.revokeObjectURL(p.src);p.onerror=null;p.removeAttribute('src')};
+$('view').oncancel=e=>{e.preventDefault();shut()};
+$('view').onkeydown=e=>{if(e.key=='Escape'){e.preventDefault();shut()}if((e.ctrlKey||e.metaKey)&&e.key=='s'){e.preventDefault();save()}};
+$('save').onclick=save;$('shut').onclick=shut;
+
+// Uploads, one after the other: the Cardputer can only do one thing at a time.
+const put=(path,data,q)=>new Promise((ok,no)=>{const x=new XMLHttpRequest;x.open('PUT',fits('/file?path='+E(path)));x.setRequestHeader('X-Code',code);if(q)q.x=x;
+ if(q)x.upload.onprogress=e=>{const p=e.total?e.loaded/e.total:1;level(p);q.bar.value=p;q.say.textContent=p<1?Math.round(p*100)+'% of '+size(data.size):'Writing to the SD card'};
+ x.onload=()=>x.status==200?ok():no(x.status==403?Object.assign(Error('Wrong code. Look at the screen again.'),{locked:1}):Error(x.responseText||'The upload broke off'));
+ x.onerror=()=>no(Object.assign(Error('The upload broke off'),{cut:1}));x.onabort=()=>no(Error(q.bar.value<1?'Cancelled':'Cancelled late, it may be on the SD card already'));x.send(data)});
+function state(q,s,t){q.s=s;q.say.textContent=t;q.li.className=s=='bad'?'bad':'';q.bar.hidden=s!='run';q.b.hidden=s=='ok';q.b.textContent=s=='bad'?'Try again':'Cancel';q.b.setAttribute('aria-label',q.b.textContent+' '+q.f.name);tally()}
+function tally(){const n=s=>queue.filter(q=>q.s==s).length,bad=n('bad'),open=n('wait')+n('run');$('queue').hidden=!queue.length;
+ $('qt').textContent=n('ok')+' of '+queue.length+' sent'+(bad?', '+bad+' not sent':'');$('again').hidden=bad<2;$('stop').hidden=open<2;$('tidy').hidden=open>0}
+function add(files){const there=files.filter(f=>items.some(i=>i.n.toLowerCase()==f.name.toLowerCase()));
+ if(there.length&&!confirm((there.length>1?there.length+' files are':there[0].name+' is')+' already here. Replace?'))files=files.filter(f=>!there.includes(f));
+ for(const f of files){const q={f,path:join(dir,f.name),li:el('li'),bar:el('progress'),say:el('small'),b:el('button')},d=el('div','',f.name);
+  q.bar.value=0;q.bar.setAttribute('aria-label',f.name);d.append(q.bar,q.say);const a=el('div','acts');a.style.flex='none';a.append(q.b);q.li.append(d,a);$('ql').append(q.li);queue.push(q);
+  q.b.onclick=()=>{if(q.s=='bad'){state(q,'wait','Waiting');pump()}else drop(q)};state(q,'wait','Waiting');
+  try{check(f.name);fits('/file?path='+E(q.path))}catch(e){state(q,'bad',e.message)}}
+ pump()}
+const drop=q=>{if(q.s=='run')q.x.abort();else if(q.s=='wait')state(q,'bad','Cancelled')};
+async function pump(){if(busy||B.classList.contains('locked'))return;const q=queue.find(q=>q.s=='wait');if(!q)return;
+ busy=1;state(q,'run','Starting');q.bar.value=0;note('Sending '+q.f.name);let more=1;
+ try{check(q.f.name);await put(q.path,q.f,q);state(q,'ok','On the SD card, '+size(q.f.size))}
+ catch(e){state(q,'bad',e.message);note(q.f.name+': '+e.message,1);
+  if(e.locked){state(q,'wait','Waiting for the code');lock();more=0}
+  else if(e.cut){more=0;busy=0;level(0);                      // a wrong code or no Wi-Fi? Ask before the next file goes out.
+   if(!await load(dir)){if(B.classList.contains('locked'))state(q,'wait','Waiting for the code');else queue.forEach(q=>{if(q.s=='wait')state(q,'bad','Not sent')})}return}}
+ busy=0;level(0);if(!more)return;
+ if(queue.some(q=>q.s=='wait'))return pump();
+ const bad=queue.filter(q=>q.s=='bad').length,n=queue.length-bad;if(!bad)note(n>1?n+' files are on the SD card.':q.f.name+' is on the SD card.');else if(q.s=='ok')note(n+' sent, '+bad+' not sent. Look at the list.',1);
+ load(dir)}
+$('again').onclick=()=>{queue.forEach(q=>{if(q.s=='bad')state(q,'wait','Waiting')});pump()};
+$('stop').onclick=()=>{queue.filter(q=>q.s=='wait').forEach(drop);queue.filter(q=>q.s=='run').forEach(drop)};
+$('tidy').onclick=()=>{queue=[];$('ql').textContent='';tally();$('pick').focus()};
+$('pick').onchange=e=>{const f=[...e.target.files];e.target.value='';add(f)};
+$('mk').onclick=run(async()=>{const n=prompt('Name of the folder');if(n){await act('folder',join(dir,check(n)));load(dir)}});
 $('ask').onsubmit=e=>{e.preventDefault();code=$('code').value;note();load(dir)};
-ondragover=e=>{e.preventDefault();document.body.classList.add('drop')};ondragleave=e=>{if(!e.relatedTarget)document.body.classList.remove('drop')};
-ondrop=e=>{e.preventDefault();document.body.classList.remove('drop');if(code)upload([...e.dataTransfer.files])};
-onbeforeunload=e=>{if(busy)e.preventDefault()};
+const files=e=>[...e.dataTransfer.types].includes('Files');
+ondragover=e=>{if(files(e)){e.preventDefault();B.classList.add('drop')}};ondragleave=e=>{if(!e.relatedTarget)B.classList.remove('drop')};
+ondrop=e=>{B.classList.remove('drop');if(!files(e))return;e.preventDefault();if(B.classList.contains('locked')||$('view').open)return;
+ const all=[...e.dataTransfer.items].filter(i=>i.kind=='file'),f=all.filter(i=>!(i.webkitGetAsEntry&&(i.webkitGetAsEntry()||{}).isDirectory)).map(i=>i.getAsFile());
+ if(f.length)add(f);if(f.length<all.length)note('Folders cannot be dropped, only files.',1)};
+onbeforeunload=e=>{if(busy||dirty())e.preventDefault()};
 if(/^#\d{4}$/.test(location.hash)){code=location.hash.slice(1);history.replaceState(null,'','/');load(dir)}
 </script></body></html>

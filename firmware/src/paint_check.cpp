@@ -5,6 +5,7 @@
 static const struct { const char* name; Pic pic; uint8_t color; } PART[PARTS] = {
     {"Screen", PAGE, 0}, {"Keys", KEYB, 7}, {"Light", BULB, 6}, {"Speaker", SPEAKER, 1}, {"Mic", MIC, 5}, {"Infrared", BEAM, 2},
     {"Motion", LEVEL, 3}, {"SD card", CARD, 4}, {"Wi-Fi", WAVES, 0}, {"Battery", BATT, 1}, {"Radio", TOWER, 7}, {"GPS", PIN, 2}};
+static void bar(const String& hint) { hintBar(hint, "", true); }      // these pictures need the room, so always the thin line
 static void badge(int x, int y, int state) {
     if (!state) return;
     c.fillCircle(x, y, 6, SKY); c.fillCircle(x, y, 5, state == 1 ? FINE : BROKEN);
@@ -27,7 +28,7 @@ void paintCheckup(int sel, float t) {
         text(PART[i].name, x + 29, y + 27, F_SMALL, on ? SKY : INK, lgfx::middle_center);
         badge(x + 48, y + 9, checkFine >> i & 1 ? 1 : checkBad >> i & 1 ? 2 : 0);
     }
-    hintBar("Enter: try it   esc: back");
+    bar("Enter: try it   esc: back");
 }
 static void head(const String& s, const String& right = "") {
     text(s, 7, 14, F_BIG, INK); if (right.length()) text(right, W - 7, 14, F_SMALL, SOFT, lgfx::middle_right);
@@ -50,7 +51,7 @@ static void keyboard() {
         if (!now && !seen) c.drawRoundRect(x, y, 16, 21, 3, DEEP);
         text(NAME[r][k], x + 8, y + 10 + now, strlen(NAME[r][k]) > 2 ? (const lgfx::IFont*)&fonts::TomThumb : F_SMALL, now || seen ? TFT_WHITE : INK, lgfx::middle_center);
     }
-    hintBar("Hold esc to go back");
+    bar("Hold esc to go back");
 }
 static String note(float hz) { static const char* N[12] = {"A", "A#", "B", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#"}; int n = lroundf(12 * log2f(hz / 440)) + 120; return N[n % 12]; }
 
@@ -66,20 +67,20 @@ void paintPart() {
         uint16_t col = l.rgb ? rgb(l.rgb) : INK; int r = 25 + (int)(sinf(v.t * 3) * 2);
         for (int i = 0; i < 12 && l.rgb; i++) { float a = i * 0.5236f + v.t * 0.4f; c.drawWideLine(W / 2 + cosf(a) * (r + 6), 64 + sinf(a) * (r + 6), W / 2 + cosf(a) * (r + 13), 64 + sinf(a) * (r + 13), 1.5f, col); }
         c.fillCircle(W / 2, 64, r, col); c.drawCircle(W / 2, 64, r, INK);
-        text(l.name, W / 2, 110, F_BOLD, INK, lgfx::middle_center); hintBar("< >: colour   Same on the back?   esc"); break;
+        text(l.name, W / 2, 110, F_BOLD, INK, lgfx::middle_center); bar("< >: colour   Same on the back?   esc"); break;
     }
     case C_SPEAKER: {
         pool(98, 8); head("Speaker", v.sent >= 0 ? "from low to high" : "");
         float len = 12000 / v.hz; for (int x = 0; x < W; x++) { float a = sinf(x / len * 6.2832f * 1.6f - v.t * 14) * 20; c.drawFastVLine(x, 62 + (int)a - 1, 3, INK); }
         text(String((int)lroundf(v.hz)) + " Hz", 8, 105, F_BIG, INK); text(note(v.hz), W - 10, 105, F_BIG, SOFT, lgfx::middle_right);
-        hintBar("< >: note   Enter: all of them   esc"); break;
+        bar("< >: note   Enter: all of them   esc"); break;
     }
     case C_MIC: {
         if (v.state == 2) break;
         head("Microphone", v.state ? "It hears you" : "Say something");
         for (int x = 0; x < W; x++) { int a = constrain(v.wave[x] / 90, -34, 34); c.drawFastVLine(x, 66 - abs(a), 2 * abs(a) + 1, x & 1 ? SOFT : INK); }
         c.fillRoundRect(8, 107, W - 16, 9, 4, SKY); c.fillRoundRect(8, 107, max(9, (int)((W - 16) * v.loud)), 9, 4, v.loud > 0.9f ? BROKEN : FINE);
-        hintBar("esc: back"); break;
+        bar("esc: back"); break;
     }
     case C_IR: {
         head("Infrared"); bool on = v.t - v.sent < 0.8f;
@@ -87,7 +88,7 @@ void paintPart() {
         c.fillRoundRect(140, 56, 24, 26, 5, INK); c.fillCircle(164, 69, 9, on ? rgb(0xB65CFF) : SOFT);
         for (int k = 0; k < 4 && on; k++) { int r = 14 + (int)fmodf((v.t - v.sent) * 90 + k * 14, 48); c.drawArc(164, 69, r, r - 2, 330, 390, rgb(0xB65CFF)); }
         text(v.pick ? "Point it at the TV" : "Look through your", 134, 102, F_SMALL, INK); text(v.pick ? "It goes on or off" : "phone camera", 134, 113, F_SMALL, INK);
-        hintBar("Enter: send   esc: back"); break;
+        bar("Enter: send   esc: back"); break;
     }
     case C_MOTION: {
         if (v.state == 2) break;
@@ -98,7 +99,7 @@ void paintPart() {
         head("Motion", flat ? "Level!" : v.state ? "Works" : "Tilt me");
         text(String((int)lroundf(fabsf(side))), 34, 98, F_HUGE, flat ? FINE : INK, lgfx::middle_center); text("left, right", 60, 101, F_SMALL, INK);
         text(String((int)lroundf(front)), W - 100, 98, F_HUGE, INK, lgfx::middle_center); text("front, back", W - 74, 101, F_SMALL, INK);
-        hintBar("The water shows what is level   esc"); break;
+        bar("The water shows what is level   esc"); break;
     }
     case C_WIFI: {
         head("Wi-Fi", v.big);
@@ -107,7 +108,7 @@ void paintPart() {
             c.fillRoundRect(x, 104 - 74, 14, 74, 3, SKY); if (h > 3) c.fillRoundRect(x, 104 - h, 14, h, 3, v.air[ch] > 70 ? BROKEN : v.air[ch] > 40 ? rgb(0xE39A12) : FINE);
             text(String(ch), x + 7, 112, F_SMALL, INK, lgfx::middle_center);
         }
-        hintBar("High = busy   Enter: again   esc"); break;
+        bar("High = busy   Enter: again   esc"); break;
     }
     default: break;
     }
@@ -115,6 +116,6 @@ void paintPart() {
         pool(88, 12); head(PART[v.part].name);
         c.fillRoundRect(8, 36, 40, 40, 9, TILE[PART[v.part].color]); picture(PART[v.part].pic, 28, 56, TFT_WHITE, TILE[PART[v.part].color]); badge(46, 38, v.state);
         text(fit(v.big, F_BIG, W - 66), 58, 56, F_BIG, INK); text(fit(v.small, F_SMALL, W - 16), 9, 102, F_SMALL, INK);
-        hintBar(v.part == C_CARD ? "Enter: again   esc: back" : "esc: back");
+        bar(v.part == C_CARD ? "Enter: again   esc: back" : "esc: back");
     }
 }
