@@ -4,7 +4,7 @@
 Water water;
 constexpr float SPEED = 330, TICK = 0.005f;            // waves cross the screen in 0.7 seconds
 
-void Water::step(float dt, float lean) {
+void IRAM_ATTR Water::step(float dt) {
     static float rest = 0;
     for (rest += dt; rest >= TICK; rest -= TICK) {
         constexpr float K = SPEED * TICK / STEP;       // must stay below 1 or it explodes
@@ -14,11 +14,11 @@ void Water::step(float dt, float lean) {
         for (int i = 0; i < N; i++) h[i] -= K * (flow[i + 1] - flow[i]);   // nothing gets lost, it only moves
     }
 }
-void Water::push(float x, float force) {
-    for (int i = 1; i < N; i++) { float d = (i * STEP - 2 - x) / 9; flow[i] += force * d * expf(-d * d / 2); }
+void IRAM_ATTR Water::push(float x, float force) {
+    for (int i = 1; i < N; i++) { float d = (i * STEP - 2 - x) * 0.1111f, b = 1 - d * d * 0.14f; if (b > 0) flow[i] += force * d * b * b * b; }
 }
-float Water::at(float x) const {
-    float p = x / STEP; int i = (int)p;
+float IRAM_ATTR Water::at(float x) const {
+    float p = x * (1.0f / STEP); int i = (int)p;
     if (p <= 0) return h[0];
     if (i >= N - 1) return h[N - 1];
     return h[i] + (h[i + 1] - h[i]) * (p - i);

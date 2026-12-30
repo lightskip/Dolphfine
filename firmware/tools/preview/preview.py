@@ -7,7 +7,7 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent; FW = HERE.parents[1]
 OUT = Path(sys.argv[1]).resolve(); OUT.mkdir(parents=True, exist_ok=True)
 L = FW / ".pio/libdeps/dolphfine/LovyanGFX/src"
-SRC = [HERE / "preview.cpp", FW / "src/screen.cpp", FW / "src/paint_check.cpp", FW / "src/water.cpp", FW / "src/game.cpp", L / "lgfx/v1/lgfx_v1.cpp", L / "lgfx/v1/LGFXBase.cpp", L / "lgfx/v1/lgfx_fonts.cpp"] + sorted((L / "lgfx").rglob("*.c"))
+SRC = [HERE / "preview.cpp", FW / "src/screen.cpp", FW / "src/paint_check.cpp", FW / "src/water.cpp", FW / "src/loader.cpp", FW / "src/orcus/orcus.cpp", FW / "src/game.cpp", L / "lgfx/v1/lgfx_v1.cpp", L / "lgfx/v1/LGFXBase.cpp", L / "lgfx/v1/lgfx_fonts.cpp"] + sorted((L / "lgfx").rglob("*.c"))
 newest = max(p.stat().st_mtime for p in [*FW.glob("src/*.h"), *HERE.rglob("*.h")])
 def build(f):
     o = OUT / (f.stem + ".o")

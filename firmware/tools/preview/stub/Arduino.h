@@ -13,6 +13,7 @@ using std::min; using std::max;
 template <class T, class A, class B> T constrain(T v, A a, B b) { return v < a ? (T)a : v > b ? (T)b : v; }
 extern uint32_t fakeMillis;
 inline uint32_t millis() { return fakeMillis; }
+inline uint32_t micros() { return fakeMillis * 1000; }
 inline void delayMicroseconds(int) {}
 struct String {
     std::string s;
@@ -25,6 +26,7 @@ struct String {
     String substring(int a, int b = 1 << 20) const { return a >= (int)s.size() ? String() : String(s.substr(a, b - a).c_str()); }
     void replace(const char* a, const char* b) { for (size_t p = 0; (p = s.find(a, p)) != std::string::npos; p += strlen(b)) s.replace(p, strlen(a), b); }
     void toLowerCase() { for (auto& ch : s) ch = tolower(ch); }
+    int lastIndexOf(char c) const { auto p = s.rfind(c); return p == std::string::npos ? -1 : (int)p; }
     int indexOf(const char* w) const { auto p = s.find(w); return p == std::string::npos ? -1 : (int)p; }
     bool equalsIgnoreCase(const String& o) const { return !strcasecmp(s.c_str(), o.s.c_str()); }
     char operator[](size_t i) const { return s[i]; }

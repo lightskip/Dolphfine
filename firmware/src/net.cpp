@@ -245,8 +245,8 @@ static bool fetch(const String& url, const String& sha, const String& target) {
     String part = target + ".part";
     File f = SD.open(part, FILE_WRITE);
     if (!f) return job.fail("Could not write to the SD card.");
-    int N = 16384; uint8_t* b;                                       // big blocks are faster, small ones work too
-    while (!(b = (uint8_t*)heap_caps_malloc(N, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)) && N > 2048) N /= 2;
+    int N = job.total && job.total < 16384 ? 2048 : 16384; uint8_t* b;        // big blocks are faster, small ones work too
+    while (!(b = (uint8_t*)heap_caps_malloc(N, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)) && N > 512) N /= 2;
     if (b && N > 4096 && ESP.getFreeHeap() < 32000) { free(b); b = (uint8_t*)heap_caps_malloc(N = 4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA); }   // leave room for the rest
     if (!b) { f.close(); SD.remove(part); return job.fail("Out of memory. Switch off and on."); }
     mbedtls_sha256_context c; mbedtls_sha256_init(&c); mbedtls_sha256_starts(&c, 0);

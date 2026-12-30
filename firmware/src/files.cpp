@@ -78,7 +78,7 @@ bool filesCopy(const String& from, const String& to) {
     while (ok && job.done < job.total) {
         int n = a.read(m, N);
         if (n <= 0 || b.write(m, n) != (size_t)n) ok = job.fail("SD card is full or broken.");
-        else job.done = job.done + n;
+        else { job.done = job.done + n; delay(1); }                  // a break for the core, or its watchdog gets angry
         if (job.cancel) ok = job.fail("");
     }
     free(m); a.close(); b.close();

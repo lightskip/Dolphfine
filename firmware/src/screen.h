@@ -35,8 +35,8 @@ struct Light { const char* name; uint32_t rgb; };
 constexpr int LIGHTS = 9;
 extern const Light LIGHT[LIGHTS];  // colours for the light on the back, 0 = off
 
-constexpr int LOOKS = 3;
-void screenLook(int look, bool big);   // 0 light blue, 1 night, 2 high contrast. big = big text
+constexpr int LOOKS = 4;
+void screenLook(int look, bool big);   // 0 light blue, 1 night, 2 high contrast, 3 ORCUS. big = big text
 extern bool bigText;
 
 void paintSplash(float t);          // t = seconds since the dolphin started to come up
@@ -59,7 +59,7 @@ extern const char* const SETTING[SETTINGS];
 struct SetupView { String wifi; int bright, look; bool big; int tween, sound, color, dim; bool autoStart; int best; bool autoUpdate; String update; };     // tween: 0 still, 1 fast, 2 normal, 3 slow. sound: 0 off, 1 quiet, 2 loud
 int setupRows();                   // how many fit on the screen
 void paintSetup(const SetupView& s, int sel, float scroll, float glide, float bob, int battery);
-void paintProgress(const String& title, const String& step, uint32_t done, uint32_t total, const String& hint);
+void paintProgress(const String& title, const String& step, float part, const String& detail, const String& hint, bool solid = false);   // part 0..1, below 0 = nobody knows. solid = the chip gets erased, see loader.h
 void paintGame(const Game& g, const String& name, int percent, bool ready);   // percent -1 = no download, ready = it is finished
 void paintCharging(int battery, float t);   // t = seconds since it opened
 constexpr int MV_LOG = 600;                  // charging test: millivolts plus these flags

@@ -11,6 +11,7 @@
 #include "install.h"
 #include "files.h"
 #include "job.h"
+#include "loader.h"
 #include <Preferences.h>
 #include <SD.h>
 #include <SPI.h>
@@ -171,9 +172,12 @@ static bool makePlan(File& f, Plan& p) {
 
 // ---------- flash helpers ----------
 
+// A slow SD card can keep us busy for seconds. The chip restarts when one core never gets a break, so take one now and then.
+static void breathe() { static uint32_t at = 0; if (millis() - at > 250) { delay(2); at = millis(); } }
+
 static bool blank(uint32_t off, uint32_t len) {
     for (uint32_t i = 0; i < len; i += BUF) {
-        uint32_t n = min(BUF, len - i);
+        uint32_t n = min(BUF, len - i); breathe();
         if (esp_flash_read(nullptr, buf, off + i, n)) return false;
         for (uint32_t k = 0; k < n / 4; k++) if (((uint32_t*)buf)[k] != 0xFFFFFFFF) return false;
     }
@@ -182,7 +186,7 @@ static bool blank(uint32_t off, uint32_t len) {
 static bool erase(uint32_t off, uint32_t len) {
     for (uint32_t i = 0; i < len;) {
         uint32_t a = off + i, n = (a % BLOCK == 0 && len - i >= BLOCK) ? BLOCK : SECTOR;
-        if (!blank(a, n) && esp_flash_erase_region(nullptr, a, n)) return job.fail("Internal memory error (erase).");
+        if (!blank(a, n) && !loaderErase(a, n)) return job.fail("Internal memory error (erase).");
         i += n; job.done = job.done + n / 4;
     }
     return true;
@@ -192,7 +196,7 @@ static bool copyIn(File& f, uint32_t from, uint32_t len, uint32_t off, uint32_t 
     if (!erase(off, area)) return false;
     if (len && !f.seek(from)) return job.fail("Could not read the SD card.");
     for (uint32_t i = 0; i < len; i += BUF) {
-        uint32_t n = min(BUF, len - i);
+        uint32_t n = min(BUF, len - i); breathe();
         if (f.read(buf, n) != n) return job.fail("Could not read the SD card.");
         for (uint32_t k = n; k & 3; k++) buf[k] = 0xFF;
         if (esp_flash_write(nullptr, buf, off + i, (n + 3) & ~3u)) return job.fail("Internal memory error (write).");
@@ -207,7 +211,7 @@ static bool copyOut(uint32_t off, uint32_t size, const String& path) {
     File f = SD.open(tmp, FILE_WRITE);
     if (!f) return job.fail("Could not write to the SD card.");
     for (uint32_t i = 0; i < used; i += BUF) {
-        uint32_t n = min(BUF, used - i);
+        uint32_t n = min(BUF, used - i); job.done = job.done + n; breathe();
         if (esp_flash_read(nullptr, buf, off + i, n) || f.write(buf, n) != n) {
             f.close(); SD.remove(tmp); return job.fail("SD card is full or broken.");
         }
@@ -245,11 +249,14 @@ static bool saveCurrent() {
     job.step = "Saving your settings";
     SD.mkdir(String(SAVES) + "/" + old);
     if (!copyOut(NVS, NVS_SIZE, String(SAVES) + "/" + old + "/settings.sav")) return false;
-    Entry e;
-    for (int i = 0; i < 95; i++) {
+    Entry e; uint32_t before = 0;
+    for (bool count : {true, false}) for (int i = 0; i < 95; i++) {          // first look how much it is, then save
         esp_flash_read(nullptr, &e, TABLE + i * 32, 32);
         if (e.magic != 0x50AA) break;
-        if (e.type == 1 && e.off >= APP && !copyOut(e.off, e.size, savePath(old, e))) return false;
+        if (e.type != 1 || e.off < APP) continue;
+        if (count) { job.total = job.total + e.size; continue; }
+        if (!copyOut(e.off, e.size, savePath(old, e))) return false;
+        before += e.size; job.done = before;
     }
     return true;
 }
@@ -355,8 +362,8 @@ bool moveIn() {
         job.done = 0; job.total = len;
         ok = true;
         for (uint32_t i = 0; ok && i < len; i += BUF) {
-            uint32_t n = min(BUF, len - i);
-            ok = !esp_flash_erase_region(nullptr, HOME + i, n) && !esp_flash_read(nullptr, buf, APP + i, n) && !esp_flash_write(nullptr, buf, HOME + i, n);
+            uint32_t n = min(BUF, len - i); breathe();
+            ok = loaderErase(HOME + i, n) && !esp_flash_read(nullptr, buf, APP + i, n) && !esp_flash_write(nullptr, buf, HOME + i, n);
             job.done = i + n;
         }
         ok = ok && !esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &home, &meta);
@@ -380,6 +387,7 @@ bool installFirmware(const String& path) {
     buf = (uint8_t*)heap_caps_malloc(BUF, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     if (!buf) return job.fail("Out of memory. Switch off and on.");
     bool ok = install(path);
+    if (!ok) nvs_flash_init();                                         // it was closed for the copying, and Wi-Fi does not work without it
     free(buf); buf = nullptr;
     return ok;
 }

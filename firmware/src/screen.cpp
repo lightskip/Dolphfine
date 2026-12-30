@@ -1,6 +1,9 @@
 #include "paint.h"
 #include "dolphin_art.h"
 #include "water.h"
+#include "loader.h"
+#include "digits.h"
+#include "orcus/orcus.h"
 
 #ifdef ARDUINO
 
@@ -29,12 +32,6 @@ Canvas c(&lcd);
 Canvas c;
 #endif
 
-// sin() from a table, for the waves
-static float ripple(float a) {
-    static float t[256]; static bool made = false;
-    if (!made) { made = true; for (int i = 0; i < 256; i++) t[i] = sinf(i * 6.2831853f / 256); }
-    return t[(int)(a * 40.743665f + 25600.0f) & 255];
-}
 // ---------- the looks ----------
 // Text on its background always has a contrast of at least 4.5, in the last look at least 7 (tools/contrast.py checks it).
 struct Look { uint32_t sky, water, deep, ink, soft, paper, abyss, fine, broken, low, body[4], ghost[4], under[4]; };
@@ -44,12 +41,14 @@ static const Look LOOK[LOOKS] = {
     {0x0A1A2E, 0x0F2A47, 0x163C62, 0xD9F1FF, 0x8CC4EA, 0x0D2036, 0x0C2B4A, 0x138A6C, 0xFF8095, 0x5A1A2A,      // night, the same sea in the dark
      {0xD9F1FF, 0x9BD0F2, 0x64A9DC, 0x3F82BE}, {0x1B4872, 0x1A456E, 0x18416A, 0x173E66}, {0x86BCE2, 0x6CA6D2, 0x5490C0, 0x3F7AAC}},
     {0x000000, 0x000000, 0x0A3350, 0xFFFFFF, 0xFFE45C, 0x000000, 0x06263C, 0x138A6C, 0xFF9AA8, 0x5A1020,      // high contrast: black, white, yellow
-     {0xFFFFFF, 0xC8E8FA, 0x8CC8F0, 0x5AA0D8}, {0x0C3A5A, 0x0B3755, 0x0A3350, 0x0A3350}, {0xA8D4F0, 0x84BCE2, 0x64A4D0, 0x4C8CBC}}};
+     {0xFFFFFF, 0xC8E8FA, 0x8CC8F0, 0x5AA0D8}, {0x0C3A5A, 0x0B3755, 0x0A3350, 0x0A3350}, {0xA8D4F0, 0x84BCE2, 0x64A4D0, 0x4C8CBC}},
+    {0x062A33, 0x0A3A45, 0x114B59, 0xF2F8F6, 0x9CC7CE, 0x041E25, 0x02090C, 0x138A6C, 0xFF9068, 0x6A2A14,      // ORCUS, see orcus/orcus.cpp
+     {0xF2F8F6, 0xB8C8CC, 0x3B5058, 0x03080A}, {0x0F4450, 0x0F4450, 0x0D3D48, 0x0D3D48}, {0x9CC7CE, 0x7FA9B2, 0x2E5560, 0x052028}}};
 uint16_t SKY, WATER, DEEP, INK, SOFT, PAPER, ABYSS, FINE, BROKEN;
 static uint16_t ALARM, BODY[4], GHOST[4], UNDER[4];                // almost empty battery; dolphin (belly to back), behind text, under water
 bool bigText = false;
 void screenLook(int look, bool big) {
-    const Look& l = LOOK[look]; bigText = big;
+    const Look& l = LOOK[look]; bigText = big; orcus = look == ORCUS;
     SKY = rgb(l.sky); WATER = rgb(l.water); DEEP = rgb(l.deep); INK = rgb(l.ink); SOFT = rgb(l.soft); PAPER = rgb(l.paper); ABYSS = rgb(l.abyss);
     FINE = rgb(l.fine); BROKEN = rgb(l.broken); ALARM = rgb(l.low);
     for (int i = 0; i < 4; i++) { BODY[i] = rgb(l.body[i]); GHOST[i] = rgb(l.ghost[i]); UNDER[i] = rgb(l.under[i]); }
@@ -86,12 +85,14 @@ static int plain(const char* p, char out[4]) {
     int n = 1; while (n < 4 && ((uint8_t)p[n] & 0xC0) == 0x80) n++;
     strcpy(out, "?"); return n;
 }
+String plainText(const String& s);
 static String plain(const String& s) {
     const char* p = s.c_str(); while (*p && (uint8_t)*p < 128) p++;
     if (!*p) return s;                                               // nearly always
     String o; char one[4]; for (p = s.c_str(); *p;) { p += plain(p, one); o += one; }
     return o;
 }
+String plainText(const String& s) { return plain(s); }
 void text(const String& s, int x, int y, const lgfx::IFont* f, uint16_t col, lgfx::textdatum_t d) {
     c.setFont(f); c.setTextDatum(d); c.setTextColor(col); c.drawString(plain(s), x, y);
 }
@@ -104,19 +105,21 @@ String fit(String s, const lgfx::IFont* f, int w) {
 // Text that is too long for its place waits a moment, then slides to its end and starts again.
 static bool moving = false;
 bool screenMoving() { return moving; }
-static void slide(const String& name, int x, int y, int w, const lgfx::IFont* f, uint16_t col) {
-    const String s = plain(name);
-    static String last; static uint32_t since = 0;
+int slideBy(const String& s, int over, int which) {                // which: 0 the name, 1 the line below it
+    static String lasts[2]; static uint32_t sinces[2]; String& last = lasts[which]; uint32_t& since = sinces[which];
     if (s != last) { last = s; since = millis(); }
-    c.setFont(f); int over = c.textWidth(s) + 2 - w;
-    if (over <= 0) return text(s, x, y, f, col);
     moving = true;
     constexpr int WAIT = 1200, SPEED = 45;                         // ms, pixels per second
     int run = over * 1000 / SPEED, t = (millis() - since) % (2 * WAIT + run);
-    c.setClipRect(x, y - 20, w, 40);
-    text(s, x - constrain((t - WAIT) * SPEED / 1000, 0, over), y, f, col);
-    c.clearClipRect();
+    return constrain((t - WAIT) * SPEED / 1000, 0, over);
 }
+static void slide(const String& name, int x, int y, int w, const lgfx::IFont* f, uint16_t col, int which = 0) {
+    const String s = plain(name); c.setFont(f); int over = c.textWidth(s) + 2 - w;
+    if (over <= 0) return text(s, x, y, f, col);
+    const int by = slideBy(s, over, which);
+    c.setClipRect(x, y - 20, w, 40); text(s, x - by, y, f, col); c.clearClipRect();
+}
+void sliding(const String& s, int x, int y, int w, const lgfx::IFont* f, uint16_t col) { slide(s, x, y, w, f, col, 1); }
 static void star(int x, int y, uint16_t col) {
     for (int i = 0; i < 5; i++) {
         float a = -1.5708f + i * 1.2566f;
@@ -149,6 +152,7 @@ static void dolphin(const char* const* art, const char* const* tone, int rows, i
     }
 }
 void hintBar(const String& hint, const String& right, bool small) {
+    if (orcus) return orcusHint(hint, right, small);
     bool big = bigText && !small; int h = big ? 20 : 14; const lgfx::IFont* f = big ? infoFont() : (const lgfx::IFont*)F_SMALL;
     c.fillRect(0, H - h, W, h, INK);
     int room = W - 10;
@@ -165,6 +169,7 @@ void hintBar(const String& hint, const String& right, bool small) {
 
 // Switching on: the dolphin comes up out of the water, the name swims on it. t = seconds, 0 = only water
 void paintSplash(float t) {
+    if (orcus) return orcusSplash(t);
     c.fillScreen(WATER);
     float u = constrain((t - 0.05f) / 0.5f, 0.0f, 1.0f), up = 1 - (1 - u) * (1 - u) * (1 - u);
     if (u > 0) dolphin(DOLPHIN_BIG, DOLPHIN_BIG_TONE, DOLPHIN_BIG_ROWS, 62, 1 + (int)((1 - up) * 125) + (int)lroundf(up * (3 * sinf(t * 2.6f) - swell(170, 6))), BODY);
@@ -173,7 +178,16 @@ void paintSplash(float t) {
         c.drawFastVLine(x, y, H - y, DEEP); c.drawFastVLine(x, y, 2, SOFT);
     }
     c.setFont(F_BIG); int x = 6; char one[2] = {0, 0};
-    for (const char* p = "Dolphfine"; *p; p++) { one[0] = *p; c.setFont(F_BIG); int w = c.textWidth(one); text(one, x, 121 - (int)lroundf(swell(x + w / 2, 9)), F_BIG, INK); x += w; }
+    for (const char* p = "Dolphfine"; *p; p++) {
+        one[0] = *p; c.setFont(F_BIG); int w = c.textWidth(one); float in = constrain((t - 0.3f - x * 0.004f) / 0.28f, 0.0f, 1.0f);                   // the letters come up one after the other
+        if (in > 0) text(one, x, 121 + (int)(26 * (1 - in) * (1 - in) - 7 * sinf(in * 3.14f)) - (int)lroundf(swell(x + w / 2, 9)), F_BIG, INK);
+        x += w;
+    }
+    if (t > 0.08f && t < 1.1f) for (int i = 0; i < 26; i++) {                              // spray from where it came through
+        const float age = t - 0.08f - i % 3 * 0.05f; if (age < 0) continue;
+        const float px = 158 + (i - 12.5f) * (3 + age * 13), py = 104 - (90 + i * 37 % 85) * age + 170 * age * age;
+        if (py < 104) c.fillCircle((int)px, (int)py, 1 + i % 3 / 2, i % 4 ? SOFT : TFT_WHITE);
+    }
 }
 
 const Light LIGHT[LIGHTS] = {
@@ -243,6 +257,11 @@ static void header(const String& head, int tab, float glide, float bob, int batt
 }
 
 static void tile(int x, int y, int size, const String& name, Pic pic);
+// The bar behind the selected row: its front runs ahead, its back follows, like a drop of water.
+static void bar(int top, float at, float sel, int step, int h, int r) {
+    const float d = constrain(sel - at, -1.0f, 1.0f), more = d * (1 - fabsf(d)) * 1.7f; float a = at + min(0.0f, more), b = at + max(0.0f, more);
+    c.fillRoundRect(2, top + lroundf(a * step), W - 9, lroundf((b - a) * step) + h, r, INK);
+}
 static void lines(const String& s, int x, int y) {
     for (int a = 0; a <= (int)s.length(); y += 19) {
         int b = s.indexOf('\n', a); if (b < 0) b = s.length();
@@ -251,6 +270,7 @@ static void lines(const String& s, int x, int y) {
 }
 void paintList(const List& l, int tab, float glide, float bob, const String& hint, int battery) {
     moving = false;
+    if (orcus) return orcusList(l, tab, glide, bob, hint, battery);
     c.fillScreen(WATER);
     for (int x = 0; x < W; x++) {
         int y = 78 - swell(x, 30) + ripple(x * 0.05f) * 1.5f;
@@ -265,17 +285,17 @@ void paintList(const List& l, int tab, float glide, float bob, const String& hin
     int near = lroundf(l.scroll), x = l.tiles ? 42 : 7;
     for (int i = max(0, near - 2); i < min(l.count(), near + 4); i++) {
         float d = i - l.scroll;
-        float y = d < -1 ? 33 + (d + 1) * 20 : d < 0 ? 57 + d * 24 : d < 1 ? 57 + d * 38 : 95 + (d - 1) * 16;
+        float y = d < -1 ? 33 + (d + 1) * 20 : d < 0 ? 60 + d * 27 : d < 1 ? 60 + d * 46 : 106 + (d - 1) * 22;
         if (y < 24 || y > barTop() - 9) continue;
         const Row r = l.get(i);
         if (i == near) {
             c.setFont(F_HUGE);
             const lgfx::IFont* f = c.textWidth(r.title) <= W - 5 - x ? (const lgfx::IFont*)F_HUGE : F_BIG;
             slide(r.title, x, y, W - 7 - x, f, INK);
-            if (l.tiles) tile(6, y - 10, 30, r.title, r.pic);
+            if (l.tiles) { int pop = 34 - (int)(10 * min(1.0f, fabsf(d) * 2)); tile(21 - pop / 2, y + 6 - pop / 2, pop, r.title, r.pic); }          // it grows into its place
             if (fabsf(d) < 0.2f) {
-                if (r.star) star(x + 6, 78, INK);
-                text(fit(r.info, infoFont(), W - 5 - x - (r.star ? 17 : 0)), x + (r.star ? 17 : 1), 78, infoFont(), INK);
+                if (r.star) star(x + 6, 81, INK);
+                sliding(r.info, x + (r.star ? 17 : 1), 81, W - 5 - x - (r.star ? 17 : 0), infoFont(), INK);
             }
         } else text(fit(r.title, F_ROW, W - 18 - x), x + 1, y, F_ROW, SOFT);
     }
@@ -338,6 +358,7 @@ void picture(Pic p, int x, int y, uint16_t fg, uint16_t bg) {
     }
 }
 static void tile(int x, int y, int size, const String& name, Pic pic) {
+    if (orcus) return orcusTile(x, y, size, name, pic);
     static const uint8_t COLOR[] = {0, 0, 1, 3, 5, 4, 6, 7, 2, 6, 5, 1, 3};       // every kind has its own colour
     uint32_t h = 0; for (char ch : name) h = h * 31 + ch;
     uint16_t bg = TILE[pic == LENS ? 0 : pic == PLUS ? 7 : pic && pic <= STAR ? COLOR[pic] : h % 8];
@@ -354,17 +375,19 @@ static void scrollBar(int top, int room, int rows, int n, float at) {
 void paintApps(const List& l, float glide, float bob, const String& hint, int battery) {
     const int TOP = 25, STEP = bigText ? 45 : 32, ROWS = bigText ? 2 : 3, SIZE = STEP - 5, X = SIZE + 12, Y = bigText ? 14 : 10;
     moving = false;
+    if (orcus) return orcusList(l, 0, glide, bob, hint, battery);
     c.fillScreen(SKY);
     int n = l.count();
     float top = constrain(l.scroll - 1, 0.0f, (float)max(0, n - ROWS));
-    if (n) c.fillRoundRect(2, TOP + lroundf((l.scroll - top) * STEP), W - 9, STEP - 1, 6, INK);
+    if (n) bar(TOP, l.scroll - top, l.sel - top, STEP, STEP - 1, 7);
     for (int i = (int)top; i < min(n, (int)top + ROWS + 1); i++) {
         int y = TOP + lroundf((i - top) * STEP); bool on = i == lroundf(l.scroll);
         const Row r = l.get(i); int w = W - X - 13;
         tile(6, y + 2, SIZE, r.title, r.pic);
         if (r.pin) star(W - 17, y + Y, on ? SKY : SOFT);
         if (on) slide(r.title, X, y + Y, w - (r.pin ? 14 : 0), nameFont(true), SKY); else text(fit(r.title, nameFont(false), w - (r.pin ? 14 : 0)), X, y + Y, nameFont(false), INK);
-        text(fit(r.star ? String("Loaded, starts at once") : r.info, infoFont(), w), X, y + (bigText ? 34 : 24), infoFont(), on ? WATER : SOFT);
+        const String info = r.star ? String("Loaded, starts at once") : r.info; const int iy = y + (bigText ? 34 : 24);
+        if (on) sliding(info, X, iy, w, infoFont(), WATER); else text(fit(info, infoFont(), w), X, iy, infoFont(), SOFT);
     }
     scrollBar(TOP, ROWS * STEP, ROWS, n, top);
     if (!n) lines(l.empty, 10, 50);
@@ -378,6 +401,7 @@ int gridCols() { return bigText ? 3 : 4; }
 void paintGrid(const List& l, float top, float glide, float bob, const String& hint, int battery) {
     const int COLS = gridCols(), TOP = 25, STEP = (barTop() - TOP) / 2, WIDE = (W - 8) / COLS, SIZE = bigText ? 26 : 30, n = l.count(), rows = (n + COLS - 1) / COLS;
     moving = false;
+    if (orcus) return orcusGrid(l, top, glide, hint, battery);
     c.fillScreen(SKY);
     for (int i = (int)top * COLS; i < min(n, ((int)top + 3) * COLS); i++) {
         int x = 1 + i % COLS * WIDE, y = TOP + (int)lroundf((i / COLS - top) * STEP), mid = x + WIDE / 2; bool on = i == l.sel;
@@ -400,7 +424,7 @@ void paintGrid(const List& l, float top, float glide, float bob, const String& h
 }
 
 // The SD card, like a file explorer: path on top, then icon, name and size.
-static void icon(const FileItem& f, int x, int y, bool ready, bool on) {          // 13 x 12
+void icon(const FileItem& f, int x, int y, bool ready, bool on) {          // 13 x 12
     if (f.folder) {
         c.fillRoundRect(x, y, 7, 5, 1, rgb(0xE39A12)); c.fillRoundRect(x, y + 2, 13, 10, 1, rgb(0xE39A12));
         c.fillRoundRect(x, y + 4, 13, 8, 1, rgb(0xFFCB45));
@@ -415,13 +439,13 @@ static void icon(const FileItem& f, int x, int y, bool ready, bool on) {        
 }
 void paintExplorer(const List& l, const std::vector<FileItem>& items, const String& path, const String& ready, float glide, float bob, const String& hint, int battery) {
     moving = false;
+    if (orcus) return orcusExplorer(l, items, path, ready, glide, hint, battery);
     const int TOP = 41, STEP = bigText ? 24 : 20, ROWS = bigText ? 3 : 4, MID = STEP / 2;
     c.fillScreen(PAPER);
     int n = items.size();
     float top = constrain(l.scroll - 1, 0.0f, (float)max(0, n - ROWS));
     if (n) {
-        int y = TOP + lroundf((l.scroll - top) * STEP);
-        c.fillRoundRect(2, y, W - 9, STEP, 4, INK);
+        bar(TOP, l.scroll - top, l.sel - top, STEP, STEP, 5);
     }
     for (int i = max(0, (int)top); i < min(n, (int)top + ROWS + 2); i++) {
         int y = TOP + lroundf((i - top) * STEP);
@@ -444,12 +468,15 @@ void paintExplorer(const List& l, const std::vector<FileItem>& items, const Stri
     hintBar(hint, n ? String(l.sel + 1) + "/" + n : String());
 }
 void paintMenu(const std::vector<const char*>& names, int sel, float t) {       // t = seconds since it opened
+    if (orcus) return orcusMenu(names, sel, t);
     int longest = 60; c.setFont(nameFont(true)); for (auto n : names) longest = max<int>(longest, c.textWidth(n));      // as wide as its longest line needs
     const int STEP = bigText ? 24 : 18, WIDE = min(W - 14, longest + 34), MOST = bigText ? 4 : 6, END = barTop();
     float u = min(1.0f, t / 0.14f), in = 1 - (1 - u) * (1 - u) * (1 - u);
     int n = names.size(), rows = min(n, MOST), first = constrain(sel - MOST / 2, 0, n - rows);
     int h = rows * STEP + 8, x = W - 6 - (int)(WIDE * in), y = (END - h) / 2;
-    for (int k = 0; k < END; k++) for (int i = k & 1; i < W; i += 2) c.drawPixel(i, k, WATER);                 // what is behind steps back a little
+    uint16_t* p = screenPixels(); const uint16_t half = WATER >> 1 & 0x7BEF; const int light = (int)(in * 2.99f);          // what is behind steps back
+    for (int k = 0; k < light; k++) for (int i = 0; i < W * H; i++) p[i] = stored((stored(p[i]) >> 1 & 0x7BEF) + half);
+    c.fillRoundRect(x + 1, y + 2, WIDE + 4, h + 4, 9, DEEP);
     c.fillRoundRect(x - 2, y - 2, WIDE + 4, h + 4, 9, SOFT); c.fillRoundRect(x, y, WIDE, h, 7, SKY);
     for (int i = 0; i < rows; i++) {
         int ry = y + 4 + i * STEP; bool on = first + i == sel;
@@ -464,18 +491,20 @@ void paintMenu(const std::vector<const char*>& names, int sel, float t) {       
 // The new tab washes in: its picture moves over, a foamy edge in front. The tab names on top stay where they are.
 void paintSlide(float u, int dir) {
     if (u >= 1) return;
-    const int TOP = 17, END = barTop();                                                    // starts behind the water line, which gets drawn again on top
+    const int TOP = orcus ? 0 : 17, END = barTop();                                        // starts behind the water line, which gets drawn again on top
     int off = 120 * (1 - u) * (1 - u);
     if (!off) return;
     uint16_t* p = (uint16_t*)c.getBuffer() + H - END;                                      // each column of the screen is one run in memory
     for (int i = 0; i < W - off; i++) { int to = dir > 0 ? W - 1 - i : i; memcpy(p + to * H, p + (to - dir * off) * H, (END - TOP) * 2); }
     for (int y = TOP; y < END; y++) {
         int edge = off + 7 + (int)(sinf(y * 0.13f + u * 5) * 5 + sinf(y * 0.31f) * 2);
+        if (orcus) { edge = off + orcusEdge(y) * 2; c.drawFastHLine(dir > 0 ? 0 : W - edge, y, edge, ABYSS); c.drawFastHLine(dir > 0 ? edge - 5 : W - edge, y, 5, INK); continue; }
         c.drawFastHLine(dir > 0 ? 0 : W - edge, y, edge, DEEP); c.drawFastHLine(dir > 0 ? edge - 3 : W - edge, y, 3, TFT_WHITE);
     }
-    if (headWas.tab >= 0) header("", headWas.tab, headWas.glide, headWas.bob, headWas.battery);
+    if (headWas.tab >= 0 && !orcus) header("", headWas.tab, headWas.glide, headWas.bob, headWas.battery);
 }
 void paintDive(float t, const String& name, Pic pic) {
+    if (orcus) return orcusDive(t, name);
     float u = min(1.0f, t / 0.55f), level = H - (H + 14) * u * u * (3 - 2 * u);
     for (int x = 0; x < W; x++) {
         int y = max(0.0f, level + ripple(x * 0.05f + t * 7) * 6 + ripple(x * 0.12f - t * 9) * 2), d = y + (H - y) * 0.55f + ripple(x * 0.04f - t * 3) * 4;
@@ -492,66 +521,70 @@ void paintDive(float t, const String& name, Pic pic) {
 }
 
 // Whole rows only, nothing cut off, with the real state of each thing drawn on the right.
-static void toggle(bool v, int y, bool row) {
-    uint16_t fg = row ? SKY : INK, bg = row ? INK : SKY;             // filled = on, only a line = off: you see it without the colour
-    if (v) { c.fillRoundRect(W - 42, y - 7, 30, 15, 7, fg); c.fillCircle(W - 20, y, 5, bg); }
-    else { c.drawRoundRect(W - 42, y - 7, 30, 15, 7, fg); c.fillCircle(W - 35, y, 4, fg); }
+static void toggle(bool v, int y, int right, uint16_t fg, uint16_t bg) {          // filled = on, only a line = off: you see it without the colour
+    if (v) { c.fillRoundRect(right - 30, y - 7, 30, 15, 7, fg); c.fillCircle(right - 8, y, 5, bg); }
+    else { c.drawRoundRect(right - 30, y - 7, 30, 15, 7, fg); c.fillCircle(right - 23, y, 4, fg); }
 }
 const char* const SETTING[SETTINGS] = {"Wi-Fi", "Brightness", "Look", "Text size", "Motion", "Sound", "Light", "Dim after", "Auto start", "Web page", "Game", "Check-up", "Auto update", "Update", "Help"};
 int setupRows() { return bigText ? 3 : 4; }
+void settingValue(const SetupView& s, int i, int y, int R, int room, uint16_t fg, uint16_t bg) {          // room: never over the name
+    static const char *const LOOK_NAME[LOOKS] = {"light blue", "night", "high contrast", "ORCUS"}, *const HOW[4] = {"still", "fast", "normal", "slow"}, *const LOUD[3] = {"off", "quiet", "loud"}, *const DIM[3] = {"1 minute", "5 minutes", "never"};
+    auto say = [&](const String& t, int x) { text(fit(t, infoFont(), room), x, y, infoFont(), fg, lgfx::middle_right); };
+    switch (i) {
+    case SET_WIFI: say(s.wifi, R); break;
+    case SET_BRIGHT: for (int k = 0; k < 4; k++) if (k <= s.bright) c.fillRect(R - 54 + k * 14, y + 7 - (k + 1) * 4, 10, (k + 1) * 4, fg); else c.drawRect(R - 54 + k * 14, y + 7 - (k + 1) * 4, 10, (k + 1) * 4, fg); break;
+    case SET_LOOK: say(LOOK_NAME[s.look], R); break;
+    case SET_TEXT: say(s.big ? "big" : "normal", R); break;
+    case SET_MOTION: case SET_SOUND: {                               // dots and a word
+        int v = i == SET_MOTION ? s.tween : s.sound, most = i == SET_MOTION ? 3 : 2;
+        const char* t = i == SET_MOTION ? HOW[v] : LOUD[v]; say(t, R); c.setFont(infoFont()); int x = R - c.textWidth(t) - 4 - most * 11;
+        for (int k = 0; k < most; k++) if (k < v) c.fillRoundRect(x + k * 11, y - 3, 8, 7, 3, fg); else c.drawRoundRect(x + k * 11, y - 3, 8, 7, 3, fg);
+        break;
+    }
+    case SET_LIGHT: for (int k = 0; k < LIGHTS; k++) {
+        int x = R - 124 + k * 15;
+        if (k == s.color) c.fillCircle(x, y, 7, fg);
+        c.fillCircle(x, y, 5, k ? rgb(LIGHT[k].rgb) : (bg));
+        if (!k) c.drawLine(x - 3, y + 3, x + 3, y - 3, fg);
+        if (!k || k == LIGHTS - 1) c.drawCircle(x, y, 5, SOFT);
+    } break;
+    case SET_DIM: say(DIM[s.dim], R); break;
+    case SET_UPDATE: say(s.update, R); break;
+    case SET_AUTO: toggle(s.autoStart, y, R + 1, fg, bg); break;
+    case SET_AUTOUP: toggle(s.autoUpdate, y, R + 1, fg, bg); break;
+    case SET_GAME: if (s.best) say("best " + String(s.best), R - 18); [[fallthrough]];
+    default: text(">", R, y, F_ROW, fg, lgfx::middle_right);
+    }
+}
 void paintSetup(const SetupView& s, int sel, float scroll, float glide, float bob, int battery) {
     moving = false;
     static const char* const HINTS[SETTINGS] = {"Enter: pick a network", "Enter: brighter", "Enter: other colours", "Enter: big or normal", "Enter: still, fast or slow", "Enter: off, quiet, loud", "Enter: next colour",
                                                 "Enter: when it gets darker", "Enter: on / off", "Enter: open for phone or PC", "Enter: play", "Enter: try every part", "Enter: on / off", "Enter: look for a new version", "Enter: open"};
     static const Pic PICS[SETTINGS] = {WAVES, SUN, MOON, LETTERS, WIND, SPEAKER, BULB, CLOCK, PLAY, PAGE, PAD, CHECK, FRESH, FRESH, HELP};
     static const uint8_t COLOR[SETTINGS] = {0, 4, 3, 5, 0, 1, 6, 7, 2, 7, 5, 1, 6, 0, 3};
-    static const char *const LOOK_NAME[LOOKS] = {"light blue", "night", "high contrast"}, *const HOW[4] = {"still", "fast", "normal", "slow"}, *const LOUD[3] = {"off", "quiet", "loud"}, *const DIM[3] = {"1 minute", "5 minutes", "never"};
     const int TOP = 25, ROWS = setupRows(), STEP = (barTop() - TOP) / ROWS, R = W - 13;
+    const String side = sel == SET_LIGHT ? String(LIGHT[s.color].name) : String(sel + 1) + "/" + (int)SETTINGS;
+    if (orcus) return orcusSetup(s, sel, scroll, glide, HINTS[sel], side, battery);
     c.fillScreen(SKY);
     c.fillRoundRect(2, TOP + lroundf((sel - scroll) * STEP), W - 9, STEP - 1, 6, INK);
     for (int i = max(0, (int)scroll); i < min<int>(SETTINGS, (int)scroll + ROWS + 1); i++) {
         int y = TOP + (int)lroundf((i - scroll) * STEP) + STEP / 2; bool on = i == sel;
         uint16_t fg = on ? SKY : INK;
         c.setFont(nameFont(on)); const int room = R - 43 - c.textWidth(SETTING[i]);                  // never over the name
-        auto say = [&](const String& t, int x) { text(fit(t, infoFont(), room), x, y, infoFont(), fg, lgfx::middle_right); };
         c.fillRoundRect(6, y - 11, 22, 22, 6, TILE[COLOR[i]]); picture(PICS[i], 17, y, TFT_WHITE, TILE[COLOR[i]]);
         text(SETTING[i], 35, y, nameFont(on), fg);
-        switch (i) {
-        case SET_WIFI: say(s.wifi, R); break;
-        case SET_BRIGHT: for (int k = 0; k < 4; k++) if (k <= s.bright) c.fillRect(R - 54 + k * 14, y + 7 - (k + 1) * 4, 10, (k + 1) * 4, fg); else c.drawRect(R - 54 + k * 14, y + 7 - (k + 1) * 4, 10, (k + 1) * 4, fg); break;
-        case SET_LOOK: say(LOOK_NAME[s.look], R); break;
-        case SET_TEXT: say(s.big ? "big" : "normal", R); break;
-        case SET_MOTION: case SET_SOUND: {                               // dots and a word
-            int v = i == SET_MOTION ? s.tween : s.sound, most = i == SET_MOTION ? 3 : 2;
-            const char* t = i == SET_MOTION ? HOW[v] : LOUD[v]; say(t, R); c.setFont(infoFont()); int x = R - c.textWidth(t) - 4 - most * 11;
-            for (int k = 0; k < most; k++) if (k < v) c.fillRoundRect(x + k * 11, y - 3, 8, 7, 3, fg); else c.drawRoundRect(x + k * 11, y - 3, 8, 7, 3, fg);
-            break;
-        }
-        case SET_LIGHT: for (int k = 0; k < LIGHTS; k++) {
-            int x = R - 124 + k * 15;
-            if (k == s.color) c.fillCircle(x, y, 7, fg);
-            c.fillCircle(x, y, 5, k ? rgb(LIGHT[k].rgb) : (on ? INK : SKY));
-            if (!k) c.drawLine(x - 3, y + 3, x + 3, y - 3, fg);
-            if (!k || k == LIGHTS - 1) c.drawCircle(x, y, 5, SOFT);
-        } break;
-        case SET_DIM: say(DIM[s.dim], R); break;
-        case SET_UPDATE: say(s.update, R); break;
-        case SET_AUTO: toggle(s.autoStart, y, on); break;
-        case SET_AUTOUP: toggle(s.autoUpdate, y, on); break;
-        case SET_GAME: if (s.best) say("best " + String(s.best), R - 18); [[fallthrough]];
-        default: text(">", R, y, F_ROW, fg, lgfx::middle_right);
-        }
+        settingValue(s, i, y, R, room, fg, on ? INK : SKY);
     }
     scrollBar(TOP, ROWS * STEP, ROWS, SETTINGS, scroll);
     c.fillRect(0, 0, W, TOP - 3, SKY);
     header("", 3, glide, bob, battery);
-    hintBar(HINTS[sel], sel == SET_LIGHT ? String(LIGHT[s.color].name) : String(sel + 1) + "/" + (int)SETTINGS);
+    hintBar(HINTS[sel], side);
 }
 
-static int wrapped(const String& s, int x, int y, int w, int lineH, const lgfx::IFont* f, bool draw = true) {      // says how many lines it needs
+int wrapped(const String& s, int x, int y, int w, int lineH, const lgfx::IFont* f, bool draw, int col) {      // says how many lines it needs
     c.setFont(f);
     String line; int a = 0, n = 0;
-    auto flush = [&] { if (draw) text(line, x, y, f, INK); y += lineH; line = ""; n++; };
+    auto flush = [&] { if (draw) text(line, x, y, f, col < 0 ? INK : col); y += lineH; line = ""; n++; };
     while (a < (int)s.length()) {
         int b = a; while (b < (int)s.length() && s[b] != ' ' && s[b] != '\n') b++;
         String word = s.substring(a, b);
@@ -563,26 +596,42 @@ static int wrapped(const String& s, int x, int y, int w, int lineH, const lgfx::
     if (line.length()) flush();
     return n;
 }
-// Left: the numbers. Right: a tank that fills up, with the dolphin riding on top.
-void paintProgress(const String& title, const String& step, uint32_t done, uint32_t total, const String& hint) {
-    const int L = 126, B = barTop();
-    float part = total ? min(1.0f, (float)done / total) : 0;
-    float t = millis() / 1000.0f, level = B - 8 - part * (B - 34);
-    c.fillScreen(SKY);
-    c.setClipRect(L, 0, W - L, B);
-    c.fillRect(L, 0, W - L, B, WATER);
-    for (int x = L; x < W; x++) {
-        int y = max(0.0f, level + ripple(x * 0.09f + t * 3) * 2 - swell(x, 14));
-        c.drawFastVLine(x, y, B - y, DEEP); c.drawFastVLine(x, y, 2, SOFT);
+// The loading picture: the words here, everything that moves in loader.cpp.
+uint16_t stored(uint16_t v) { return v >> 8 | v << 8; }                              // the picture keeps the two halves of a colour the other way round
+static void loaderOpen() {
+    if (!loader) {
+        Loader* l = new Loader(); c.fillScreen(TFT_BLACK);                                  // the letters of the dolphin once as dots
+        static const uint16_t WHITE4[4] = {TFT_WHITE, TFT_WHITE, TFT_WHITE, TFT_WHITE}; dolphin(DOLPHIN_SMALL, DOLPHIN_SMALL_TONE, DOLPHIN_SMALL_ROWS, 0, 0, WHITE4);
+        const uint16_t* p = screenPixels();
+        for (int x = 0; x < 108; x++) for (int y = 0; y < 78; y++) if (p[x * H + H - 1 - y]) l->art[x][y >> 5] |= 1u << (y & 31);
+        for (int r = 0; r < DOLPHIN_SMALL_ROWS; r++) for (int i = 0; DOLPHIN_SMALL_TONE[r][i]; i++) l->tone[i][r] = max(0, DOLPHIN_SMALL_TONE[r][i] - '0');
+        loader = l;
     }
-    dolphin(DOLPHIN_SMALL, DOLPHIN_SMALL_TONE, DOLPHIN_SMALL_ROWS, L + 4, (int)(level - swell(L + 56, 14)) - 50 + (int)(sinf(t * 2.4f) * 3), BODY);
-    c.clearClipRect();
-    moving = false;
-    slide(title, 7, 14, L - 12, F_BOLD, INK);
-    if (total) text(String((int)(part * 100)) + "%", 6, 46, &fonts::FreeSansBold24pt7b, INK);
-    int rows = wrapped(step, 7, 0, L - 11, 17, F_ROW, false);            // long words go on in the next line
-    wrapped(step, 7, !total ? 48 : rows > 1 ? 77 : 84, L - 11, 17, F_ROW);
-    if (total && !(bigText && rows > 1)) text(String(done / 1048576.0f, 1) + " of " + String(total / 1048576.0f, 1) + " MB", 8, bigText ? 104 : 110, infoFont(), SOFT);
+    Loader& l = *loader; l.bottom = barTop(); l.ice = false;
+    l.sky = stored(SKY); l.back = stored(WATER); l.deep = stored(DEEP); l.abyss = stored(ABYSS); l.foam = stored(SOFT); l.ink = stored(INK);
+    for (int i = 0; i < 4; i++) { l.body[i] = stored(BODY[i]); l.under[i] = stored(UNDER[i]); }
+}
+static void loaderWords(const String& title, const String& step, const String& detail, int percent, uint16_t col) {
+    c.setFont(F_BOLD); bool fits = c.textWidth(plain(title)) <= 226;
+    text(fits ? title : fit(title, F_BOLD, 226), 7, 13, F_BOLD, col);
+    if (percent >= 0) text(String(percent) + "%", 6, 44, F_DIGITS, col);
+    int y = percent < 0 ? 38 : 74, rows = wrapped(step, 7, 0, 130, 17, F_ROW, false, col); wrapped(step, 7, y, 130, 17, F_ROW, true, col);
+    if (detail.length() && !(bigText && rows > 1)) text(detail, 8, y + rows * 17 + (bigText ? 1 : 0), infoFont(), col);
+}
+void paintProgress(const String& title, const String& step, float part, const String& detail, const String& hint, bool solid) {
+    static String before; String now = title + "|" + step + "|" + detail + "|" + (int)(part * 100) + (bigText ? "b" : "");
+    bool fresh = !loader; loaderOpen(); Loader& l = *loader; int percent = part < 0 ? -1 : (int)(part * 100);
+    l.want = part < 0 ? 0.12f : part; moving = false;
+    if (orcus) { orcusProgress(title, step, part, detail); before = now; loaderPaint(l, screenPixels(), micros()); return hintBar(hint); }
+    if (solid && !l.words) { l.words = (uint8_t*)calloc(W, 17); fresh = true; }              // the chip will stand still: it has to know the words by heart
+    if (l.words && (fresh || now != before)) {
+        c.fillScreen(TFT_BLACK); loaderWords(title, step, detail, percent, TFT_WHITE);
+        const uint16_t* p = screenPixels(); memset(l.words, 0, W * 17);
+        for (int x = 0; x < W; x++) for (int y = 0; y < l.bottom; y++) if (p[x * H + H - 1 - y]) l.words[x * 17 + (y >> 3)] |= 1 << (y & 7);
+    }
+    before = now;
+    loaderPaint(l, screenPixels(), micros());
+    if (!l.words) loaderWords(title, step, detail, percent, INK);
     hintBar(hint);
 }
 
@@ -663,6 +712,7 @@ void paintPower(const uint16_t* log, uint32_t count, int mv, int battery, bool c
 // While it charges: the whole screen is the battery. The water stands as high as the charge, the dolphin jumps through it.
 void paintCharging(int battery, float t) {
     moving = false;
+    if (orcus) return orcusCharging(battery, t);
     float in = min(1.0f, t / 1.4f); in = 1 - (1 - in) * (1 - in) * (1 - in);              // the water flows in at the start
     float level = H - 4 - in * battery / 100.0f * (H - 26);
     auto wave = [&](int x) { return level + ripple(x * 0.05f + t * 2.1f) * 2.5f + ripple(x * 0.11f - t * 3.3f) * 1.3f - swell(x, 60); };
@@ -698,9 +748,9 @@ void paintCharging(int battery, float t) {
         }
     }
     String n = String((int)lroundf(battery * in)) + "%";
-    c.setFont(&fonts::FreeSansBold24pt7b); int w = c.textWidth(n);
-    for (int ox = -2; ox <= 2; ox++) for (int oy = -2; oy <= 2; oy++) if (abs(ox) == 2 || abs(oy) == 2) text(n, W / 2 + ox, 58 + oy, &fonts::FreeSansBold24pt7b, SKY, lgfx::middle_center);
-    text(n, W / 2, 58, &fonts::FreeSansBold24pt7b, INK, lgfx::middle_center);
+    c.setFont(F_DIGITS); int w = c.textWidth(n);
+    for (int ox = -2; ox <= 2; ox++) for (int oy = -2; oy <= 2; oy++) if (abs(ox) == 2 || abs(oy) == 2) text(n, W / 2 + ox, 58 + oy, F_DIGITS, SKY, lgfx::middle_center);
+    text(n, W / 2, 58, F_DIGITS, INK, lgfx::middle_center);
     int bx = W / 2 + w / 2 + 8;                                                           // lightning
     c.fillTriangle(bx + 9, 40, bx, 60, bx + 8, 60, INK); c.fillTriangle(bx + 5, 76, bx + 14, 55, bx + 6, 55, INK);
     text("Any key: back", W / 2, H - 9, F_SMALL, INK, lgfx::middle_center);
@@ -713,6 +763,7 @@ static void pool(int rest, float most) {                                        
 // Shake it, or finish a download: the dolphin jumps across whatever is on the screen. leapT = seconds, below 0 = no jump
 void paintLeap() {
     if (leapT < 0) return;
+    if (orcus) return orcusLeap(leapT);
     constexpr float LONG = 1.0f; const int SEA = barTop();
     float u = leapT / LONG;
     c.setClipRect(0, 0, W, SEA);
@@ -727,21 +778,21 @@ void paintLeap() {
     c.clearClipRect();
 }
 void paintMessage(const String& title, const String& msg, const String& hint) {
-    pool(98, 12);
-    text(fit(title, F_BIG, 226), 7, 17, F_BIG, INK);
-    if (bigText && wrapped(msg, 8, 46, 226, 24, F_BIG, false) <= 3) wrapped(msg, 8, 46, 226, 24, F_BIG); else wrapped(msg, 8, 42, 226, 19, F_ROW);
+    const uint16_t dark = rgb(0x03080A);
+    if (orcus) orcusPaper(title); else { pool(98, 12); dolphin(DOLPHIN_SMALL, DOLPHIN_SMALL_TONE, DOLPHIN_SMALL_ROWS, W - 112, 48 - (int)swell(W - 60, 12), GHOST); text(fit(title, F_BIG, 226), 7, 17, F_BIG, INK); }
+    if (orcus) { bool big = bigText && wrapped(msg, 0, 0, 208, 22, F_BIG, false) <= 2; wrapped(msg, 15, 47, 208, big ? 22 : bigText ? 16 : 18, big ? (const lgfx::IFont*)F_BIG : F_ROW, true, dark); }
+    else if (bigText && wrapped(msg, 8, 46, 226, 24, F_BIG, false) <= 3) wrapped(msg, 8, 46, 226, 24, F_BIG); else wrapped(msg, 8, 42, 226, 19, F_ROW);
     hintBar(hint);
 }
 void paintInput(const String& label, const String& value, const String& hint, bool capital) {
-    pool(98, 12);
-    text(fit(label, F_BOLD, capital ? 190 : 226), 7, 16, F_BOLD, INK);
+    if (orcus) orcusPaper(label, capital ? 178 : 206); else { pool(98, 12); text(fit(label, F_BOLD, capital ? 190 : 226), 7, 16, F_BOLD, INK); }
     if (capital) { c.fillRoundRect(W - 37, 6, 31, 20, 5, INK); text("Aa", W - 21, 17, F_BOLD, SKY, lgfx::middle_center); }
-    c.fillRect(6, 40, 228, 34, SKY); c.drawFastHLine(6, 74, 228, INK);
+    const int box = orcus ? 48 : 40, in = orcus ? 13 : 6; c.fillRect(in, box, W - 2 * in, 34, SKY); c.drawFastHLine(in, box + 34, W - 2 * in, INK);
     c.setFont(F_BIG);
-    String s = value; while (c.textWidth(s) > 210) s.remove(0, 1);      // long text: show the end you are typing
-    text(s, 11, 57, F_BIG, INK);
-    c.setFont(F_BIG); int x = 13 + c.textWidth(s);
-    c.fillRect(x, 45, 2, 24, SOFT);
+    String s = value; while (c.textWidth(s) > 216 - 2 * in) s.remove(0, 1);      // long text: show the end you are typing
+    text(s, in + 5, box + 17, F_BIG, INK);
+    c.setFont(F_BIG); int x = in + 7 + c.textWidth(s);
+    c.fillRect(x, box + 5, 2, 24, SOFT);
     hintBar(hint);
 }
 

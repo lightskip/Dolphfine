@@ -105,7 +105,7 @@ void checkStep(float dt) {
         if (check.sent >= 0) { float u = (check.t - check.sent) / 2.5f; if (u > 1) { check.sent = -9; check.hz = 440; } else check.hz = 150 * powf(40, u); soundTone(check.hz); }
         break;
     case C_MIC: {
-        static int16_t b[480]; int n = soundHear(b, 480); if (!n) break;
+        int16_t b[480]; int n = soundHear(b, 480); if (!n) break;
         int top = 0; for (int i = 0; i < n; i++) top = max(top, abs(b[i]));
         check.hz = top;
         check.loud += (min(1.0f, top / 12000.0f) - check.loud) * (top / 12000.0f > check.loud ? 0.6f : 0.08f);

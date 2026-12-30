@@ -4,7 +4,7 @@
 /extra-firmware/
 /release/
 restore-original.bat
-build.log
+*.log
 __pycache__/
 sdkconfig.dolphfine*
 AGENTS.md

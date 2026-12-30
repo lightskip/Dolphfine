@@ -15,7 +15,11 @@ def ratio(a, b):
 PAIRS = [("ink", b, 4.5) for b in ("sky", "water", "deep", "paper", "abyss")] + [("soft", b, 4.5) for b in ("sky", "water", "deep", "paper")] + \
         [("sky", "ink", 4.5), ("water", "ink", 4.5), ("deep", "ink", 4.5), ("broken", "paper", 4.5), ("fine", "sky", 3)]
 bad = 0
-assert len(looks) == 3, f"found {len(looks)} looks"
+assert len(looks) == 4, f"found {len(looks)} looks"
+ice = {n: int(v, 16) for n, v in re.findall(r"(\w+) = rgb\(0x([0-9A-F]{6})\)", (Path(__file__).resolve().parents[1] / "src/orcus/orcus.cpp").read_text(encoding="utf-8"))}
+for a, b, need in [("BLACK", "ICE", 7), ("ICE", "OLD", 4.5), ("MIST", "SEA", 4.5), ("MIST", "OLD", 3), ("DUSK", "ICE", 4.5), ("ICE", "BLACK", 7), ("HOT", "BLACK", 4.5), ("ICE", "SEA", 4.5), ("BLACK", "HOT", 4.5)]:
+    r = ratio(ice[a], ice[b]); ok = r >= need; bad += not ok
+    print(f"ORCUS   {a:6} on {b:6} {r:5.1f}  {'ok' if ok else f'TOO LOW, needs {need}'}")
 for i, look in enumerate(looks):
     for a, b, need in PAIRS:
         if i == 2 and need > 3: need = 7

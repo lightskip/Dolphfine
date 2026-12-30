@@ -5,6 +5,7 @@
 #include "job.h"
 #include "keys.h"
 #include "list_data.h"
+#include "loader.h"
 #include "net.h"
 #include "paint.h"
 #include "charge.h"
@@ -21,7 +22,7 @@
 Preferences prefs;                 // Dolphfine's own settings (separate from the firmwares')
 Job job;
 
-constexpr const char* VERSION = "1.6";
+constexpr const char* VERSION = "1.7";
 constexpr int PIN_LED = 21, PIN_BATTERY = 10;
 
 enum Mode { LIST, MENU, NETS, LIBRARY_LIST, WORKING, MESSAGE, INPUT_TEXT, WEB_PAGE, POWER, CHECKUP, PART, READER, CHOICE, PICTURE };
@@ -111,7 +112,7 @@ void jobStart(std::function<bool()> work) {
         job.spare = uxTaskGetStackHighWaterMark(nullptr);
         job.ok = ok; job.running = false; job.finished = true;
         vTaskDelete(nullptr);
-    }, "job", 8192, nullptr, 1, nullptr, 0);
+    }, "job", 6656, nullptr, 1, nullptr, 0);
 }
 static void busy(const String& t, bool cancelable, std::function<bool()> work, std::function<void()> done) {
     if (background) {                                     // only one job at a time: stop the quiet one first
@@ -246,7 +247,7 @@ static void loadLists() {
 static int setupSel = 0;
 static float setupScroll = 0;
 static int soundLevel() { return !prefs.getBool("sound", true) ? 0 : prefs.getBool("loud") ? 2 : 1; }
-static void look() { screenLook(prefs.getUChar("look") % LOOKS, prefs.getBool("big")); }
+static void look() { int l = prefs.getUChar("look") % LOOKS; screenLook(l, prefs.getBool("big")); soundDeep(l == 3); }
 static uint8_t dim = 0; static const uint32_t DIM_MS[3] = {60000, 300000, UINT32_MAX};      // when the screen gets darker
 static SetupView setupView() {
     return {wifiConnected() ? wifiName() : wifiKnown() ? "saved" : "not set up", prefs.getUChar("bright", 3) & 3, prefs.getUChar("look") % LOOKS, bigText, tween, soundLevel(),
@@ -337,7 +338,7 @@ static bool libLoad() {
     File f = SD.open(libraryFile(libSort == 1));
     if (!f || !f.size() || f.size() > 60000) return false;
     libText = ""; libText.reserve(f.size() * 2 / 3); libLines.clear(); libLines.reserve(500);
-    static char b[1024]; int n; bool id = true;
+    char b[512]; int n; bool id = true;
     while ((n = f.read((uint8_t*)b, sizeof b)) > 0) {
         int from = id ? n : 0;                             // copy everything except the id in front of each line
         for (int i = 0; i < n; i++) {
@@ -554,7 +555,7 @@ static void setup_(int i) {
     dirty = true;
     switch (i) {
         case SET_WIFI: chooseWifi(nullptr); break;
-        case SET_LOOK: prefs.putUChar("look", (prefs.getUChar("look") + 1) % LOOKS); look(); break;
+        case SET_LOOK: prefs.putUChar("look", (prefs.getUChar("look") + 1) % LOOKS); look(); slideDir = 1; slideAt = millis(); break;
         case SET_TEXT: prefs.putBool("big", !bigText); look(); setupScroll = constrain(setupSel - 1, 0, SETTINGS - setupRows()); break;
         case SET_DIM: dim = (dim + 1) % 3; prefs.putUChar("dim", dim); break;
         case SET_BRIGHT: prefs.putUChar("bright", (prefs.getUChar("bright", 3) + 1) & 3); light(); break;
@@ -650,7 +651,7 @@ static void cardSpace() {
 // Reading a text file, page by page. We only remember where each page starts.
 static String readPath, readText; static std::vector<uint32_t> readAt; static uint32_t readSize = 0; static int readUsed = 0;
 static bool readPage() {
-    static char b[701]; File f = SD.open(readPath); if (!f) return false;
+    char b[701]; File f = SD.open(readPath); if (!f) return false;
     readSize = f.size(); f.seek(readAt.back());
     int n = max(0, (int)f.read((uint8_t*)b, 700));
     for (int i = 0; i < n; i++) if (!b[i]) b[i] = ' ';
@@ -931,12 +932,28 @@ static int tankTest = -1;                              // remote control: preten
 static uint32_t painted = 0;                          // when
 static uint32_t workUs = 0, workFrom = 0, readyAt = 0;   // time spent painting since the last look, when the first list was there
 static uint32_t paintUs = 0, pushUs = 0;              // slowest times, for testing
+static uint32_t loadPics = 0, loadGap = 0, loadFrom = 0, loadLast = 0, loadHand = 0, loadAt = 0, loadBig[4]; static const char* loadStep = "";               // the loading screen: how many pictures, and the longest wait between two
+static void countPic() { uint32_t now = millis(); if (!loadPics++) loadFrom = now; else { uint32_t g = now - loadLast; loadBig[g < 50 ? 0 : g < 100 ? 1 : g < 200 ? 2 : 3]++; if (g > loadGap) { loadGap = g; loadAt = job.done; loadStep = job.step; } } loadLast = now; }
+// "Downloading, 2.7 of 4.4 MB" and how long it will still take
+static float loadPart() { return job.total ? min(1.0f, (float)job.done / job.total) : -1; }
+static String loadDetail() {
+    static uint32_t total = 0, from = 0, start = 0, shown = 0; static int left = -1;
+    if (!job.total) { total = 0; return ""; }
+    if (total != job.total || job.done < start) { total = job.total; from = millis(); start = job.done; left = -1; shown = 0; }
+    uint32_t ms = millis() - from, got = job.done - start;
+    if (ms > 2500 && got > total / 50 && millis() - shown > 1000) { shown = millis(); left = (uint64_t)ms * (total - job.done) / got / 1000 + 1; }
+    String time = left < 0 ? String() : left < 60 ? String(left) + " s left" : String((left + 30) / 60) + " min left";
+    if (!canCancel) return time;                          // copying: the megabytes would only confuse
+    return String(job.done / 1048576.0f, 1) + " of " + String(total / 1048576.0f, 1) + " MB" + (time.length() ? "  " + time : time);
+}
 static void paintAppsTab(const String& hint) {
     if (tiles && !files.empty() && sdOk) paintGrid(lists[APPS], gridTop, tabGlide, bob, hint.length() ? "Enter: start" : "", bat);
     else paintApps(lists[APPS], tabGlide, bob, hint, bat);
 }
 static void paintLibrary() { paintList(lib, 0, 0, bob, mode == MENU ? String() : hitHave() ? String("You have it. Enter: show it") : background ? String("Getting the newest list..") : String("Enter: get  Tab: more  >: star"), bat); }
 static void paint() {
+    if (loader && (mode != WORKING || game.on)) loaderEnd();
+    Hold hold;                                                             // while the chip gets erased, loader.cpp paints
     uint32_t t0 = micros();
     if (game.on) paintGame(game, title, mode != WORKING ? -1 : job.total ? (int)(100.0f * job.done / job.total) : 0, mode == WORKING && job.finished);
     else if (tank) paintCharging(tankTest >= 0 ? tankTest : bat, tween ? (millis() - tankAt) / 1000.0f : 9.3f);
@@ -966,14 +983,14 @@ static void paint() {
     case CHOICE: paintList(pickList, 0, 0, bob, "Enter: get this one   esc: back", bat); break;
     case PICTURE:
         if (picState) return;                                             // it stays as it is
-        paintProgress(picPath.substring(picPath.lastIndexOf('/') + 1), "Opening", 0, 0, ""); screenPush(); picState = 1;
+        paintProgress(picPath.substring(picPath.lastIndexOf('/') + 1), "Opening", -1, "", ""); screenPush(); picState = 1;
         if (!paintPicture(picPath, "< >: next picture   esc: back")) {
             if (wifiConnected() && !job.running) { wifiRest(); if (paintPicture(picPath, "< >: next picture   esc: back")) break; }     // png needs one big piece of memory, Wi-Fi may sit on it
             text("Can't show this picture", W / 2, 50, F_ROW, TFT_WHITE, lgfx::middle_center); String e = picPath; e.toLowerCase(); text(e.endsWith(".png") && ESP.getMaxAllocHeap() < 60000 ? "Not enough memory. Switch off and on." : e.endsWith("g") && !e.endsWith(".png") ? "Broken, or a \"progressive\" JPG" : "Broken, or a kind I don't know", W / 2, 72, F_SMALL, TFT_WHITE, lgfx::middle_center);
         }
         break;
     case WORKING:
-        paintProgress(title, job.cancel ? "Stopping" : (const char*)job.step, job.done, job.total, canPlay() ? "Enter: play   esc: stop" : canCancel ? "esc: stop" : "Keep it switched on");
+        paintProgress(title, job.cancel ? "Stopping" : (const char*)job.step, loadPart(), loadDetail(), canPlay() ? "Enter: play   esc: stop" : canCancel ? "esc: stop" : "Keep it switched on", !canCancel);
         break;
     case MESSAGE: paintMessage(title, message, onYes ? "Enter: yes   esc: no" : "Enter: ok"); break;
     case POWER: paintPower(mvLog, mvCount, (int)batMv, bat, charging, HWCDC::isPlugged(), "Enter: cable moved   esc: back"); break;
@@ -984,7 +1001,7 @@ static void paint() {
     case READER: readUsed = paintReader(readPath.substring(readPath.lastIndexOf('/') + 1), readText, readAt.back(), readSize); break;
     }
     if (!game.on && !tank) { if (mode == LIST && slideAt && tween) paintSlide((millis() - slideAt) / (float)TWEEN_MS[tween], slideDir); paintLeap(); }
-    uint32_t t1 = micros(); screenPush();
+    uint32_t t1 = micros(); screenPush(); if (mode == WORKING) { countPic(); loaderSeen(micros()); }
     workUs += micros() - t0; paintUs = max(paintUs, t1 - t0); pushUs = max(pushUs, (uint32_t)micros() - t1);
 }
 
@@ -1010,23 +1027,24 @@ static void remote() {
             case 'S': Serial.write("PIC!"); { uint8_t* p = (uint8_t*)screenPixels(); for (size_t i = 0; i < 64800; ) i += Serial.write(p + i, min<size_t>(1024, 64800 - i)); } Serial.flush(); continue;
             case 'C': delay(2); tankTest = (Serial.read() - '0') * 11; tank = true; tankAt = millis(); continue;               // preview: C0..C9 charging picture
             case 'G': busy("Practice", true, [] { job.step = "Testing"; for (job.total = 600; job.done < 600 && !job.cancel; job.done = job.done + 1) delay(100); return job.done == 600 || job.fail(""); }, [] { mode = LIST; dirty = true; }); continue;   // a pretend download of a minute
+            case 'K': { loadPics = loadGap = 0; memset(loadBig, 0, sizeof loadBig); { uint32_t a, b; loaderStats(a, b); } String f = files[lists[APPS].sel]; busy(saveName(f), false, [f] { return installFirmware(f); }, [] { mode = LIST; dirty = true; uint32_t hand, gap; loaderStats(hand, gap); Serial.printf("\nloading: %u + %u pictures in %u ms, longest gap %u ms\n", loadPics, hand, loadLast - loadFrom, gap); Serial.printf("without those made while erasing: longest %u ms at %u of %u (%s), %u below 50 ms, %u below 100, %u below 200, %u above\n", loadGap, loadAt, job.total, loadStep, loadBig[0], loadBig[1], loadBig[2], loadBig[3]); }); continue; }   // really copies the selected app, but does not start it
             case 'V': for (uint32_t i = mvCount > MV_LOG ? mvCount - MV_LOG : 0; i < mvCount; i++) { uint16_t v = mvLog[i % MV_LOG]; Serial.printf("%u %u %d %d %d\n", i * 2, v & MV_VALUE, !!(v & MV_CHARGING), !!(v & MV_PC), !!(v & MV_MARK)); } Serial.println("end"); continue;   // second, mV, charging, pc, mark
             case 'J': leapT = 0; continue;                                                                                      // jump, dolphin
             case 'Q': { delay(2); leanTest = (Serial.read() - '5') * 0.12f; continue; }                                         // Q0..Q9: pretend it is tilted, Q5 = flat
             case 'Z': WiFi.disconnect(); continue;                                                                             // pretend the Wi-Fi breaks
             case 'P': paintSplash(1); screenPush(); holdPreview = millis() + 2500; dirty = true; continue;                      // preview: start screen
-            case 'W': paintProgress("Bruce", "Downloading", 2830000, 4564256, "esc: stop"); screenPush(); holdPreview = millis() + 2500; dirty = true; continue;
+            case 'W': paintProgress("Bruce", "Downloading", .62f, "2.7 of 4.4 MB  9 s left", "esc: stop"); screenPush(); holdPreview = millis() + 2500; dirty = true; continue;
             case 'M': {                                                                                                        // how long does every screen take to paint?
                 auto t = [](const char* n, std::function<void()> f) { uint32_t a = micros(); for (int i = 0; i < 20; i++) f(); Serial.printf("%s=%uus ", n, (unsigned)(micros() - a) / 20); };
                 t("apps", [] { paintApps(lists[APPS], 0, 0, "Enter: start  Tab: more", 50); }); t("tiles", [] { paintGrid(lists[APPS], 0, 0, 0, "Enter: start", 50); });
                 t("explorer", [] { paintExplorer(lists[EXPLORER], items, folder, "", 1, 0, "Enter: open", 50); }); t("get", [] { paintList(lists[GET], 2, 2, 0, "Enter: download", 50); });
                 t("setup", [] { paintSetup(setupView(), setupSel, setupScroll, 3, 0, 50); }); t("slide", [] { paintSlide(0.3f, 1); }); t("menu", [] { paintMenu({"Start", "Delete"}, 0, 1); });
-                t("load", [] { paintProgress("Bruce", "Downloading", 5, 9, ""); }); t("lists", [] { loadLists(); }); t("push", screenPush); Serial.println(); dirty = true; continue;
+                t("load", [] { paintProgress("Bruce", "Downloading", .5f, "", ""); }); t("lists", [] { loadLists(); }); t("push", screenPush); Serial.println(); dirty = true; continue;
             }
             case 'I':
                 Serial.printf("\nbusy=%u%% temp=%.1f cpu=%u ready=%ums", (unsigned)(workUs / max<uint32_t>(1, (millis() - workFrom) * 10)), temperatureRead(), (unsigned)getCpuFrequencyMhz(), (unsigned)readyAt); workUs = 0; workFrom = millis();
-                Serial.printf("\nmode=%d tab=%d sd=%d wifi=%d heap=%u lowest=%u battery=%d%% %dmV pc=%d charging=%d ear=%d light=%u tilt=%.2f/%.2f/%.2f paint=%u push=%u block=%u keys=%u avg=%.1fms worst=%.1fms spare=%u step=%s done=%u/%u err=%s\n", mode, tab, sdOk,
-                    wifiConnected(), ESP.getFreeHeap(), ESP.getMinFreeHeap(), bat, (int)batMv, HWCDC::isPlugged(), charging, (int)check.hz, level, tiltX, tiltY, tiltZ, paintUs, pushUs, ESP.getMaxAllocHeap(), latCount, latCount ? latSum / 1000.0 / latCount : 0, latWorst / 1000.0, job.spare, job.step, job.done, job.total, job.error.c_str());
+                Serial.printf("\nmode=%d tab=%d sd=%d wifi=%d heap=%u lowest=%u battery=%d%% %dmV pc=%d charging=%d ear=%d light=%u tilt=%.2f/%.2f/%.2f paint=%u push=%u block=%u keys=%u avg=%.1fms worst=%.1fms spare=%u loop=%u step=%s done=%u/%u err=%s\n", mode, tab, sdOk,
+                    wifiConnected(), ESP.getFreeHeap(), ESP.getMinFreeHeap(), bat, (int)batMv, HWCDC::isPlugged(), charging, (int)check.hz, level, tiltX, tiltY, tiltZ, paintUs, pushUs, ESP.getMaxAllocHeap(), latCount, latCount ? latSum / 1000.0 / latCount : 0, latWorst / 1000.0, job.spare, uxTaskGetStackHighWaterMark(nullptr), job.step, job.done, job.total, job.error.c_str());
                 tellCrash();
                 latWorst = latSum = latCount = paintUs = pushUs = 0; continue;
             default: continue;
@@ -1064,13 +1082,14 @@ static void feel(float dt) {
             if (jerk > 1.3f) { shookAt = millis(); if (++shakes >= 4 && leapT < 0) { shakes = 0; leapT = 0; soundPlay(S_TAB); } }
         }
     }
-    water.step(dt, constrain(lean + leanTest, -0.6f, 0.6f));
+    water.lean = constrain(lean + leanTest, -0.6f, 0.6f);
+    if (!loader) water.step(dt);                                             // or the loading picture moves it
 }
 // Shows the start picture until `until` milliseconds after `shown`. Gives back the key that was pressed, 0 = none
 static char splash(uint32_t shown, uint32_t until) {
     uint32_t from = millis(), last = from; int out = 0;
     if (!tween) {                                                         // still: just the picture
-        paintSplash(0.6f); screenPush();
+        paintSplash(1.2f); screenPush();
         while (millis() - shown < until) { Key k = keysRead(); if (k.code != K_NONE) return k.ch ? k.ch : 1; delay(5); }
         return 0;
     }
@@ -1090,7 +1109,7 @@ void setup() {
     Serial.setRxBufferSize(1024); Serial.setTxBufferSize(512);
     Serial.begin(115200); Serial.setTxTimeoutMs(200);
     prefs.begin("dolphfine", false, "dolph"); tween = prefs.getUChar("tween", 2) & 3; tiles = prefs.getBool("tiles"); byUse = prefs.getBool("byuse"); dim = prefs.getUChar("dim") % 3; look();
-    screenBegin();
+    loaderBegin(); screenBegin();
     paintSplash(0); screenPush(); light();
     uint32_t shown = millis();
     bool keys = keysBegin();

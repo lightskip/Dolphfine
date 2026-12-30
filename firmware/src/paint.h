@@ -16,6 +16,8 @@ inline uint16_t rgb(uint32_t v) { return lgfx::color565(v >> 16, v >> 8, v); }
 extern uint16_t SKY, WATER, DEEP, INK, SOFT, PAPER, ABYSS, FINE, BROKEN;
 static const uint16_t TILE[8] = {rgb(0x2874BA), rgb(0x0B8A6B), rgb(0xD2602A), rgb(0x7A4FC4), rgb(0xB07A0E), rgb(0xC93C72), rgb(0x0E8FA8), rgb(0x3D4F9F)};
 
+extern const lgfx::GFXfont DIGITS;
+#define F_DIGITS (&DIGITS)                // the biggest, only 0 to 9 and %
 #define F_HUGE  &fonts::FreeSansBold18pt7b
 #define F_BIG   &fonts::FreeSansBold12pt7b
 #define F_ROW   &fonts::FreeSans9pt7b

@@ -14,6 +14,8 @@ static volatile float steady = 0;
 static void send(const void* b, size_t n) { size_t w; xSemaphoreTake(gate, portMAX_DELAY); if (out) i2s_channel_write(out, b, n, &w, 200); xSemaphoreGive(gate); }
 static QueueHandle_t wish = nullptr;
 static volatile bool on = false;
+static volatile int deep = 1;
+void soundDeep(bool v) { deep = v ? 2 : 1; }
 
 static void player(void*) {
     // Sounds are stored at 16 kHz mono, the chip runs at 48 kHz stereo: every step becomes 3 pairs.
@@ -27,16 +29,18 @@ static void player(void*) {
         }
     again:
         if (s >= SOUND_COUNT) continue;                 // only woken up for a tone
-        const int8_t* p = SOUND_DATA + SOUND_START[s];
-        int n = SOUND_START[s + 1] - SOUND_START[s], last = 0;
-        for (int i = 0; i < n && on; i += 160) {
-            int m = min(160, n - i);
-            for (int k = 0; k < m; k++) {
-                int v = p[i + k] * SOUND_GAIN[s];
-                for (int j = 1; j <= 3; j++) b[(k * 3 + j - 1) * 2] = b[(k * 3 + j - 1) * 2 + 1] = last + (v - last) * j / 3;
-                last = v;
+        int at = SOUND_START[s], n = SOUND_START[s + 1] - at, last = 0, now = 0, size = 0;      // 4 bits say how far the next step goes (IMA ADPCM)
+        const int slow = deep;                          // ORCUS: every step lasts longer, so the same sounds come out lower
+        for (int i = 0; i < n && on; i += 160 / slow) {
+            int m = min(160 / slow, n - i);
+            for (int k = 0; k < m; k++, at++) {
+                int code = SOUND_DATA[at >> 1] >> (at & 1) * 4 & 15, step = SOUND_STEP[size], up = step >> 3;
+                if (code & 4) up += step; if (code & 2) up += step >> 1; if (code & 1) up += step >> 2;
+                now = constrain(code & 8 ? now - up : now + up, -32768, 32767); size = constrain(size + (code & 4 ? ((code & 3) + 1) * 2 : -1), 0, 88);
+                for (int j = 1, all = 3 * slow; j <= all; j++) b[(k * all + j - 1) * 2] = b[(k * all + j - 1) * 2 + 1] = last + (now - last) * j / all;
+                last = now;
             }
-            send(b, m * 12);
+            send(b, m * 12 * slow);
             if (xQueueReceive(wish, &s, 0)) goto again;
         }
     }

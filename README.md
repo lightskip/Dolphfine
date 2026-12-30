@@ -4,6 +4,10 @@ A light blue launcher for the M5Stack Cardputer ADV, by @lightskip.
 
 ![Screens](screenshots/ALL.png)
 
+Its dark twin **ORCUS** is built in too (*Setup > Look*): the same sea from straight above. Apps are ice floes, an orca holds the one you picked, and starting an app breaks the ice.
+
+![ORCUS](screenshots/ORCUS.png)
+
 **What is a launcher?** The Cardputer can only run one firmware at a time. A launcher is a small home screen: you pick a firmware, it copies it from the SD card into the Cardputer and starts it. Want another one? Go back, pick again.
 
 ## Using it
@@ -45,7 +49,7 @@ In the library: type to search. **Tab** opens the menu: older versions, order (p
 
 Wi-Fi (only 2.4 GHz works), brightness, light color, sound, auto start, the speed of the tab animation (off, fast, normal, slow), the game (jump over the buoys, catch the fish), and:
 
-- **Look**: light blue, night, or high contrast (black, white, yellow).
+- **Look**: light blue, night, high contrast (black, white, yellow), or **ORCUS**, which looks completely different and sounds deeper. The keys stay the same.
 - **Text size**: normal or big.
 - **Motion**: how fast things move. *Still* switches off the water, the jumps and the sliding pages.
 - **Sound**: off, quiet, loud.
@@ -82,7 +86,19 @@ SD card
 
 When you switch from one firmware to another, its settings are saved to `saves` and come back next time. Those settings can include Wi-Fi passwords, so don't give the card away.
 
-## What is in version 1.6
+## What is in version 1.7
+
+| New | In plain words | State |
+|---|---|---|
+| ORCUS | a whole second look with its own start, lists, menus, loading and charging pictures | works |
+| Loading picture | it froze while an app was copied, because the chip stands still while it erases its memory. Now the picture is painted from another kind of memory and goes on. The longest pause went from 0.56 to 0.14 seconds | measured |
+| Time left | how long a download or a copy still takes | works |
+| Smoother | the selection stretches like a drop, letters pop up at the start, long descriptions slide too | works |
+| Restart while copying | a slow SD card could make the Cardputer restart while it saved an app's settings | fixed |
+| Wi-Fi after a failed copy | it stayed off until the next restart | fixed, not tested |
+| More free memory | downloads have more room | measured |
+
+## What came in version 1.6
 
 | New | In plain words | State |
 |---|---|---|
@@ -208,6 +224,8 @@ Edit a file, then double-click `build-and-flash.bat`. That's the whole loop. It 
 | the keyboard | `keys.cpp` |
 | the tests under Check-up | `check.cpp`, pictures in `paint_check.cpp` |
 | the water | `water.cpp` |
+| the ORCUS look | the folder `orcus` |
+| the loading picture | `loader.cpp`. Run `python tools\ram_check.py` after a build, it tells you if it could crash |
 | the sounds | `..\..\sounds\make_sounds.py`, then run `firmware\tools\pack_sounds.py` |
 
 Good first try: open `screen.cpp`, find `LOOK[LOOKS]` and put in another colour. `python tools\contrast.py` tells you if the text is still easy to read.
