@@ -54,9 +54,9 @@ void paintGrid(const List& l, float top, float tabGlide, float bob, const String
 bool paintPicture(const String& path, const String& hint);                                         // a jpg, png or bmp from the SD card
 void paintExplorer(const List& l, const std::vector<FileItem>& items, const String& path, const String& ready, float tabGlide, float bob, const String& hint, int battery);
 void paintMenu(const std::vector<const char*>& names, int sel, float t);     // little window on top, like a right click
-enum Setting : uint8_t { SET_WIFI, SET_BRIGHT, SET_LOOK, SET_TEXT, SET_MOTION, SET_SOUND, SET_LIGHT, SET_DIM, SET_AUTO, SET_WEB, SET_GAME, SET_CHECK, SET_AUTOUP, SET_UPDATE, SET_HELP, SETTINGS };
+enum Setting : uint8_t { SET_DESK, SET_WIFI, SET_BRIGHT, SET_LOOK, SET_TEXT, SET_MOTION, SET_SOUND, SET_LIGHT, SET_DIM, SET_AUTO, SET_WEB, SET_GAME, SET_CHECK, SET_AUTOUP, SET_UPDATE, SET_HELP, SETTINGS };
 extern const char* const SETTING[SETTINGS];
-struct SetupView { String wifi; int bright, look; bool big; int tween, sound, color, dim; bool autoStart; int best; bool autoUpdate; String update; };     // tween: 0 still, 1 fast, 2 normal, 3 slow. sound: 0 off, 1 quiet, 2 loud
+struct SetupView { String wifi; int bright, look; bool big; int tween, sound, color, dim; bool autoStart; int best; bool autoUpdate; String update; bool desk; };     // tween: 0 still, 1 fast, 2 normal, 3 slow. sound: 0 off, 1 quiet, 2 loud
 int setupRows();                   // how many fit on the screen
 void paintSetup(const SetupView& s, int sel, float scroll, float glide, float bob, int battery);
 void paintProgress(const String& title, const String& step, float part, const String& detail, const String& hint, bool solid = false);   // part 0..1, below 0 = nobody knows. solid = the chip gets erased, see loader.h

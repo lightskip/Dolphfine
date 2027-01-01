@@ -20,4 +20,5 @@ extern uint64_t keysDown, keysSeen;   // every key as one bit, row * 14 + column
 extern bool keysTyping;
 bool keysCapital();       // will the next letter be a capital?
 void keysWait(uint32_t ms);   // rests until a key moves, at most this long
+extern void (*keysRaw)(int key, bool down);   // PC desk: gets every key going down and up (row * 14 + column, 56 = button on top). Then nobody else does
 bool keysHeld();          // did the last key come from holding it down? The first press does not count

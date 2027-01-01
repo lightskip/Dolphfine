@@ -10,6 +10,7 @@
 #include "paint.h"
 #include "charge.h"
 #include "check.h"
+#include "desk.h"
 #include "motion.h"
 #include "water.h"
 #include "sound.h"
@@ -22,10 +23,10 @@
 Preferences prefs;                 // Dolphfine's own settings (separate from the firmwares')
 Job job;
 
-constexpr const char* VERSION = "1.7";
+constexpr const char* VERSION = "1.8";
 constexpr int PIN_LED = 21, PIN_BATTERY = 10;
 
-enum Mode { LIST, MENU, NETS, LIBRARY_LIST, WORKING, MESSAGE, INPUT_TEXT, WEB_PAGE, POWER, CHECKUP, PART, READER, CHOICE, PICTURE };
+enum Mode { LIST, MENU, NETS, LIBRARY_LIST, WORKING, MESSAGE, INPUT_TEXT, WEB_PAGE, POWER, CHECKUP, PART, READER, CHOICE, PICTURE, DESK };
 static Mode mode = LIST;
 static bool dirty = true, sdOk = false;
 enum Tab { APPS, EXPLORER, GET, SETUP };
@@ -61,7 +62,7 @@ static std::function<void()> queued;                     // waits until that one
 // flickers and the LED reads wrong colours. So: full power for a blink (0.4 ms), send the colour, dim again.
 static uint8_t level = 0;
 static void led() {
-    uint32_t v = mode == PART && check.part == C_LIGHT ? checkLight() : LIGHT[prefs.getUChar("color", 1) % LIGHTS].rgb;               // 1 = light blue
+    uint32_t v = mode == DESK ? desk.alone ? 0 : desk.light : mode == PART && check.part == C_LIGHT ? checkLight() : LIGHT[prefs.getUChar("color", 1) % LIGHTS].rgb;               // 1 = light blue
     auto soft = [](uint8_t x) { return (uint8_t)(x * x / 255 * 2 / 5); };      // the eye sees dark tones too bright
     screenLight(255); delayMicroseconds(60);
     rgbLedWrite(PIN_LED, soft(v >> 16), soft(v >> 8), soft(v));
@@ -251,7 +252,7 @@ static void look() { int l = prefs.getUChar("look") % LOOKS; screenLook(l, prefs
 static uint8_t dim = 0; static const uint32_t DIM_MS[3] = {60000, 300000, UINT32_MAX};      // when the screen gets darker
 static SetupView setupView() {
     return {wifiConnected() ? wifiName() : wifiKnown() ? "saved" : "not set up", prefs.getUChar("bright", 3) & 3, prefs.getUChar("look") % LOOKS, bigText, tween, soundLevel(),
-            prefs.getUChar("color", 1) % LIGHTS, dim, prefs.getBool("auto"), (int)prefs.getInt("best"), prefs.getBool("autoup", true), screenNews ? newest + " is here" : String(VERSION)};
+            prefs.getUChar("color", 1) % LIGHTS, dim, prefs.getBool("auto"), (int)prefs.getInt("best"), prefs.getBool("autoup", true), screenNews ? newest + " is here" : String(VERSION), prefs.getBool("desk", true)};
 }
 
 // ---------- search ----------
@@ -551,9 +552,14 @@ static void openPart(int p) {
     else if (p == C_WIFI) busy("Wi-Fi", false, checkAir, [] { mode = PART; });
     else { mode = PART; if (p == C_LIGHT) led(); }
 }
+static void openDesk() {                               // PC desk, see desk.cpp
+    job.cancel |= background; queued = nullptr;             // a list that still loads is not worth the memory
+    if (deskOpen()) mode = DESK; else say("That did not work", "Out of memory. Switch off and on.");
+}
 static void setup_(int i) {
     dirty = true;
     switch (i) {
+        case SET_DESK: openDesk(); break;
         case SET_WIFI: chooseWifi(nullptr); break;
         case SET_LOOK: prefs.putUChar("look", (prefs.getUChar("look") + 1) % LOOKS); look(); slideDir = 1; slideAt = millis(); break;
         case SET_TEXT: prefs.putBool("big", !bigText); look(); setupScroll = constrain(setupSel - 1, 0, SETTINGS - setupRows()); break;
@@ -807,7 +813,7 @@ static void handleKey(const Key& k) {
             case K_DOWN: if (tab == SETUP) setupSel = (setupSel + 1) % SETTINGS; else move(l, 1); break;
             case K_LEFT: setTab(tab - 1); break;
             case K_RIGHT: setTab(tab + 1); break;
-            case K_TAB: if (tab == EXPLORER && needCard(nullptr)) openMenu(); else if (tab == APPS && l.count()) openAppMenu(); else if (tab == GET) openGetMenu(); break;
+            case K_TAB: if (tab == SETUP && setupSel == SET_DESK) prefs.putBool("desk", !prefs.getBool("desk", true)); else if (tab == EXPLORER && needCard(nullptr)) openMenu(); else if (tab == APPS && l.count()) openAppMenu(); else if (tab == GET) openGetMenu(); break;
             case K_ESC: if (tab == EXPLORER && folder != "/") folderUp(); else setTab(APPS); break;
             case K_DEL: if (l.count()) { if (tab == EXPLORER) removeItem(filesJoin(folder, items[l.sel].name), items[l.sel].folder); else if (tab == APPS) removeItem(files[l.sel]); } break;
             case K_CHAR: if (tab == APPS && k.ch >= '1' && k.ch <= '9') { if (k.ch - '1' < l.count()) l.sel = k.ch - '1'; }        // 1 to 9: that app
@@ -998,6 +1004,7 @@ static void paint() {
     case PART: paintPart(); break;
     case WEB_PAGE: { int n = webMoved(); paintWeb(webAddress(), webCode(), n ? String(n) + (n == 1 ? " file moved" : " files moved") : String("Same Wi-Fi needed"), "esc: close the page"); break; }
     case INPUT_TEXT: paintInput(title, inputText, "Enter: done   esc: back   Aa: capital", keysCapital()); break;
+    case DESK: return;                                                    // desk.cpp paints
     case READER: readUsed = paintReader(readPath.substring(readPath.lastIndexOf('/') + 1), readText, readAt.back(), readSize); break;
     }
     if (!game.on && !tank) { if (mode == LIST && slideAt && tween) paintSlide((millis() - slideAt) / (float)TWEEN_MS[tween], slideDir); paintLeap(); }
@@ -1012,9 +1019,11 @@ static float leanTest = 0, tiltX = 0, tiltY = 0, tiltZ = 0;
 static void tellCrash();
 static uint32_t latWorst = 0, latSum = 0, latCount = 0;
 static void remote() {
-    while (Serial.available() > 0) {
-        char ch = Serial.read(); Key k;
+    while (usbHas()) {
+        char ch = usbRead(); Key k;
         switch (ch) {
+            case '\xD5': { uint32_t t = micros(); deskPacket(); workUs += micros() - t; } if (desk.leave) return; continue;                                                         // from Dolphfine Desk on the PC
+            case 'Y': case 'y': { delay(2); int n = usbRead() - '0'; if (keysRaw && n >= 0 && n <= 56) keysRaw(n, ch == 'Y'); continue; }      // PC desk: pretend a key goes down (Y) or up (y)
             case 'U': k.code = K_UP; k.ch = ';'; break;
             case 'D': k.code = K_DOWN; k.ch = '.'; break;
             case 'L': k.code = K_LEFT; k.ch = ','; break;
@@ -1023,14 +1032,14 @@ static void remote() {
             case 'B': k.code = K_ESC; k.ch = '`'; break;
             case 'N': k.code = K_TAB; k.ch = '\t'; break;
             case 'X': k.code = K_DEL; k.ch = '\b'; break;
-            case 'T': delay(2); k.code = K_CHAR; k.ch = Serial.read(); break;
+            case 'T': delay(2); k.code = K_CHAR; k.ch = usbRead(); break;
             case 'S': Serial.write("PIC!"); { uint8_t* p = (uint8_t*)screenPixels(); for (size_t i = 0; i < 64800; ) i += Serial.write(p + i, min<size_t>(1024, 64800 - i)); } Serial.flush(); continue;
-            case 'C': delay(2); tankTest = (Serial.read() - '0') * 11; tank = true; tankAt = millis(); continue;               // preview: C0..C9 charging picture
+            case 'C': delay(2); tankTest = (usbRead() - '0') * 11; tank = true; tankAt = millis(); continue;               // preview: C0..C9 charging picture
             case 'G': busy("Practice", true, [] { job.step = "Testing"; for (job.total = 600; job.done < 600 && !job.cancel; job.done = job.done + 1) delay(100); return job.done == 600 || job.fail(""); }, [] { mode = LIST; dirty = true; }); continue;   // a pretend download of a minute
             case 'K': { loadPics = loadGap = 0; memset(loadBig, 0, sizeof loadBig); { uint32_t a, b; loaderStats(a, b); } String f = files[lists[APPS].sel]; busy(saveName(f), false, [f] { return installFirmware(f); }, [] { mode = LIST; dirty = true; uint32_t hand, gap; loaderStats(hand, gap); Serial.printf("\nloading: %u + %u pictures in %u ms, longest gap %u ms\n", loadPics, hand, loadLast - loadFrom, gap); Serial.printf("without those made while erasing: longest %u ms at %u of %u (%s), %u below 50 ms, %u below 100, %u below 200, %u above\n", loadGap, loadAt, job.total, loadStep, loadBig[0], loadBig[1], loadBig[2], loadBig[3]); }); continue; }   // really copies the selected app, but does not start it
             case 'V': for (uint32_t i = mvCount > MV_LOG ? mvCount - MV_LOG : 0; i < mvCount; i++) { uint16_t v = mvLog[i % MV_LOG]; Serial.printf("%u %u %d %d %d\n", i * 2, v & MV_VALUE, !!(v & MV_CHARGING), !!(v & MV_PC), !!(v & MV_MARK)); } Serial.println("end"); continue;   // second, mV, charging, pc, mark
             case 'J': leapT = 0; continue;                                                                                      // jump, dolphin
-            case 'Q': { delay(2); leanTest = (Serial.read() - '5') * 0.12f; continue; }                                         // Q0..Q9: pretend it is tilted, Q5 = flat
+            case 'Q': { delay(2); leanTest = (usbRead() - '5') * 0.12f; continue; }                                         // Q0..Q9: pretend it is tilted, Q5 = flat
             case 'Z': WiFi.disconnect(); continue;                                                                             // pretend the Wi-Fi breaks
             case 'P': paintSplash(1); screenPush(); holdPreview = millis() + 2500; dirty = true; continue;                      // preview: start screen
             case 'W': paintProgress("Bruce", "Downloading", .62f, "2.7 of 4.4 MB  9 s left", "esc: stop"); screenPush(); holdPreview = millis() + 2500; dirty = true; continue;
@@ -1106,8 +1115,8 @@ static char splash(uint32_t shown, uint32_t until) {
 void setup() {
     set_arduino_panic_handler(onCrash, nullptr);
     if (esp_reset_reason() == ESP_RST_POWERON) crash.magic = 0;
-    Serial.setRxBufferSize(1024); Serial.setTxBufferSize(512);
-    Serial.begin(115200); Serial.setTxTimeoutMs(200);
+    Serial.setTxBufferSize(512);
+    Serial.begin(115200); Serial.setTxTimeoutMs(200); usbBegin();
     prefs.begin("dolphfine", false, "dolph"); tween = prefs.getUChar("tween", 2) & 3; tiles = prefs.getBool("tiles"); byUse = prefs.getBool("byuse"); dim = prefs.getUChar("dim") % 3; look();
     loaderBegin(); screenBegin();
     paintSplash(0); screenPush(); light();
@@ -1144,6 +1153,30 @@ void loop() {
     uint32_t pressedAt = 0;
     remote();
     static const bool guest = isGuest(); if (guest && mode == LIST) goHome();                          // a guest never opens Apps, it would erase itself
+    // PC desk: opens when the PC says hello and nobody uses the launcher, or right after the cable went in
+    static bool cable = false; static uint32_t cableAt = 0, goneAt = 0;
+    if (HWCDC::isPlugged()) { goneAt = millis(); if (!cable) { cable = true; cableAt = millis(); } } else if (millis() - goneAt > 1000) cable = false;
+    if (mode == LIST && !game.on) deskHello(VERSION);
+    if (desk.asked) {
+        desk.asked = false; const uint32_t idle = millis() - awake;
+        if (idle > 60000) desk.byHand = false;
+        const bool plugged = cable && millis() - cableAt < 15000 && (int32_t)(awake - cableAt) <= 0 && idle > 2000;     // and no key since then
+        if (mode == LIST && !game.on && !job.running && !desk.byHand && (idle > 20000 || plugged) && prefs.getBool("desk", true)) openDesk();
+    }
+    if (mode == DESK) {
+        static bool inside = false, rested = false;
+        if (!inside) { inside = true; rested = false; sleepy = false; tank = false; tankTest = -1; }
+        deskHello(VERSION);
+        static uint32_t at = 0; if (millis() - at > 1000) { at = millis(); battery(); }
+        for (Key k = keysRead(); k.code != K_NONE; k = keysRead()) desk.leave |= desk.alone;     // the keyboard goes to deskKey(), these come from the PC
+        deskStep(bat, (int)batMv, charging);
+        if (!rested && !job.running) { rested = true; wifiRest(); }
+        if (desk.leave) { deskClose(); inside = false; mode = LIST; dirty = true; awake = millis(); light(); ledAt = millis(); return; }
+        if (desk.fresh) { desk.fresh = false; light(LEVELS[desk.alone ? 0 : desk.bright]); ledAt = millis(); }
+        else if (level > LEVELS[0] && millis() - ledAt > 3000) { ledAt = millis(); led(); }
+        keysWait(desk.alone ? 20 : 1);
+        return;
+    }
     keysTyping = mode == INPUT_TEXT;
     static bool capital = false; if (keysCapital() != capital) { capital = !capital; dirty = true; }
     for (Key k = keysRead(); k.code != K_NONE; k = keysRead()) {

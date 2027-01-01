@@ -13,6 +13,7 @@ static bool shift = false, tapped = false, once = false;     // once: Aa was tap
 bool keysTyping = false;
 bool keysCapital() { return keysTyping && (shift || once); }
 uint64_t keysDown = 0, keysSeen = 0;
+void (*keysRaw)(int key, bool down) = nullptr;
 static Key held;
 static uint32_t nextRepeat = 0;
 static Key injected[32];
@@ -84,7 +85,7 @@ Key keysRead() {
 
     static bool g0Was = false;            // the G0 button on top also works as Enter
     bool g0 = digitalRead(PIN_G0) == LOW;
-    if (g0 != g0Was) { g0Was = g0; if (g0) { Key k = translate('\n'); k.at = micros(); return k; } }
+    if (g0 != g0Was) { g0Was = g0; if (keysRaw) keysRaw(56, g0); else if (g0) { Key k = translate('\n'); k.at = micros(); return k; } }
 
     if (digitalRead(PIN_INT) == HIGH) isrAt = 0;      // nothing waiting: forget old timestamps
     while (digitalRead(PIN_INT) == LOW) {
@@ -97,6 +98,7 @@ Key keysRead() {
         if (u < 1 || u > 8 || t > 6) continue;
         uint8_t row = (u - 1) & 3, col = t * 2 + ((u - 1) >> 2);
         uint64_t bit = 1ull << (row * 14 + col); if (down) { keysDown |= bit; keysSeen |= bit; } else keysDown &= ~bit;
+        if (keysRaw) { keysRaw(row * 14 + col, down); shift = tapped = once = false; held.code = K_NONE; continue; }
         if (!keysTyping) once = false;
         char c = (shift || once ? SHIFTED : MAP)[row][col];
         if (c == 2) { shift = down; if (down) tapped = true; else if (tapped) once = keysTyping && !once; continue; }

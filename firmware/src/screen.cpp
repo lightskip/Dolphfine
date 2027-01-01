@@ -525,12 +525,13 @@ static void toggle(bool v, int y, int right, uint16_t fg, uint16_t bg) {        
     if (v) { c.fillRoundRect(right - 30, y - 7, 30, 15, 7, fg); c.fillCircle(right - 8, y, 5, bg); }
     else { c.drawRoundRect(right - 30, y - 7, 30, 15, 7, fg); c.fillCircle(right - 23, y, 4, fg); }
 }
-const char* const SETTING[SETTINGS] = {"Wi-Fi", "Brightness", "Look", "Text size", "Motion", "Sound", "Light", "Dim after", "Auto start", "Web page", "Game", "Check-up", "Auto update", "Update", "Help"};
+const char* const SETTING[SETTINGS] = {"PC desk", "Wi-Fi", "Brightness", "Look", "Text size", "Motion", "Sound", "Light", "Dim after", "Auto start", "Web page", "Game", "Check-up", "Auto update", "Update", "Help"};
 int setupRows() { return bigText ? 3 : 4; }
 void settingValue(const SetupView& s, int i, int y, int R, int room, uint16_t fg, uint16_t bg) {          // room: never over the name
     static const char *const LOOK_NAME[LOOKS] = {"light blue", "night", "high contrast", "ORCUS"}, *const HOW[4] = {"still", "fast", "normal", "slow"}, *const LOUD[3] = {"off", "quiet", "loud"}, *const DIM[3] = {"1 minute", "5 minutes", "never"};
     auto say = [&](const String& t, int x) { text(fit(t, infoFont(), room), x, y, infoFont(), fg, lgfx::middle_right); };
     switch (i) {
+    case SET_DESK: say(s.desk ? "auto" : "by hand", R); break;
     case SET_WIFI: say(s.wifi, R); break;
     case SET_BRIGHT: for (int k = 0; k < 4; k++) if (k <= s.bright) c.fillRect(R - 54 + k * 14, y + 7 - (k + 1) * 4, 10, (k + 1) * 4, fg); else c.drawRect(R - 54 + k * 14, y + 7 - (k + 1) * 4, 10, (k + 1) * 4, fg); break;
     case SET_LOOK: say(LOOK_NAME[s.look], R); break;
@@ -558,10 +559,10 @@ void settingValue(const SetupView& s, int i, int y, int R, int room, uint16_t fg
 }
 void paintSetup(const SetupView& s, int sel, float scroll, float glide, float bob, int battery) {
     moving = false;
-    static const char* const HINTS[SETTINGS] = {"Enter: pick a network", "Enter: brighter", "Enter: other colours", "Enter: big or normal", "Enter: still, fast or slow", "Enter: off, quiet, loud", "Enter: next colour",
+    static const char* const HINTS[SETTINGS] = {"Enter: open  Tab: auto or not", "Enter: pick a network", "Enter: brighter", "Enter: other colours", "Enter: big or normal", "Enter: still, fast or slow", "Enter: off, quiet, loud", "Enter: next colour",
                                                 "Enter: when it gets darker", "Enter: on / off", "Enter: open for phone or PC", "Enter: play", "Enter: try every part", "Enter: on / off", "Enter: look for a new version", "Enter: open"};
-    static const Pic PICS[SETTINGS] = {WAVES, SUN, MOON, LETTERS, WIND, SPEAKER, BULB, CLOCK, PLAY, PAGE, PAD, CHECK, FRESH, FRESH, HELP};
-    static const uint8_t COLOR[SETTINGS] = {0, 4, 3, 5, 0, 1, 6, 7, 2, 7, 5, 1, 6, 0, 3};
+    static const Pic PICS[SETTINGS] = {KEYB, WAVES, SUN, MOON, LETTERS, WIND, SPEAKER, BULB, CLOCK, PLAY, PAGE, PAD, CHECK, FRESH, FRESH, HELP};
+    static const uint8_t COLOR[SETTINGS] = {5, 0, 4, 3, 5, 0, 1, 6, 7, 2, 7, 5, 1, 6, 0, 3};
     const int TOP = 25, ROWS = setupRows(), STEP = (barTop() - TOP) / ROWS, R = W - 13;
     const String side = sel == SET_LIGHT ? String(LIGHT[s.color].name) : String(sel + 1) + "/" + (int)SETTINGS;
     if (orcus) return orcusSetup(s, sel, scroll, glide, HINTS[sel], side, battery);
