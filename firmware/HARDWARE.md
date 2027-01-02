@@ -47,6 +47,7 @@ For everybody who writes firmware for it, this one or the next. Only things that
 - The Arduino driver throws bytes away when its buffer is full. Dolphfine empties the 64 bytes in the USB chip itself, then the PC waits and nothing gets lost.
 - `Serial.end()` before a USB stick starts holds the wires low: the device looks dead until it is switched off and on.
 - `setCpuFrequencyMhz()` kills USB.
+- **A reset does not always close the COM port.** The PC just sees `ESP-ROM:esp32s3` in the text, and Dolphfine is back after about 4.6 s. A program on the PC has to look for that line, or it talks to a device that forgot everything (2027-01-02).
 
 ## COM11 is gone or does not open. How to get it back
 
