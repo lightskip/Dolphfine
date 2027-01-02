@@ -86,9 +86,7 @@ SD card
 
 When you switch from one firmware to another, its settings are saved to `saves` and come back next time. Those settings can include Wi-Fi passwords, so don't give the card away.
 
-## What comes in version 1.8
-
-Not released yet, so Dolphfine does not offer it as an update. You can try the beta: the file is next to [Dolphfine Desk](https://github.com/lightskip/Dolphfine-Desk/releases), and its page says how to put it on. Or [build it yourself](#changing-things-yourself).
+## What is in version 1.8
 
 | New | What it does | State |
 |---|---|---|

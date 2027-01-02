@@ -16,6 +16,15 @@ The long guide is in [README.md](README.md). The second look has its own page: [
 | Setup | Wi-Fi, looks, text size, motion, sound, light, web page, game, Check-up for the hardware |
 | By itself | updates itself after asking, saves the settings of every app, goes on with broken downloads |
 
+## Version 1.8 (2027-01-02)
+
+| New | In plain words |
+|---|---|
+| No SD card needed | Get loads one app from the internet straight into the Cardputer, a new one replaces it. Updates work without a card too |
+| PC desk | the Cardputer next to your PC, with the program Dolphfine Desk |
+| Fixed | the lower brightness steps could be completely black |
+| Fixed | the light on the back could show a wrong color and flicker |
+
 ## Version 1.7 (2026-12-30)
 
 | New | In plain words |
@@ -32,6 +41,6 @@ The long guide is in [README.md](README.md). The second look has its own page: [
 
 - The online library is slow (about 24 KB a second), GitHub is much faster.
 - Memory is tight during big downloads, about 6 KB stay free.
-- About 11 KB are left for new things in the program.
+- About 8 KB are left for new things in the program.
 - "Progressive" JPG pictures can't be shown.
 - Not tested: web page on a phone, two Cardputers playing chess, a real hidden Wi-Fi.
