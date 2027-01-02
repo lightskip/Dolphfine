@@ -17,6 +17,11 @@ static volatile bool on = false;
 static volatile int deep = 1;
 void soundDeep(bool v) { deep = v ? 2 : 1; }
 
+// A sound from the PC belongs to whoever took it out of here last, and that one frees it.
+static uint8_t* volatile own = nullptr; static portMUX_TYPE ownMux = portMUX_INITIALIZER_UNLOCKED;
+static uint8_t* swapOwn(uint8_t* now) { portENTER_CRITICAL(&ownMux); uint8_t* was = own; own = now; portEXIT_CRITICAL(&ownMux); return was; }
+constexpr uint8_t OWN = 100;
+
 static void player(void*) {
     // Sounds are stored at 16 kHz mono, the chip runs at 48 kHz stereo: every step becomes 3 pairs.
     static int16_t b[160 * 3 * 2];
@@ -28,21 +33,23 @@ static void player(void*) {
             send(b, sizeof b); continue;
         }
     again:
-        if (s >= SOUND_COUNT) continue;                 // only woken up for a tone
-        int at = SOUND_START[s], n = SOUND_START[s + 1] - at, last = 0, now = 0, size = 0;      // 4 bits say how far the next step goes (IMA ADPCM)
+        uint8_t* mine = s == OWN ? swapOwn(nullptr) : nullptr; const uint8_t* data = mine ? mine + 4 : SOUND_DATA;
+        if (!mine && s >= SOUND_COUNT) continue;        // only woken up for a tone
+        int at = mine ? 0 : SOUND_START[s], n = mine ? *(uint32_t*)mine * 2 : SOUND_START[s + 1] - at, last = 0, now = 0, size = 0;      // 4 bits say how far the next step goes (IMA ADPCM)
         const int slow = deep;                          // ORCUS: every step lasts longer, so the same sounds come out lower
         for (int i = 0; i < n && on; i += 160 / slow) {
             int m = min(160 / slow, n - i);
             for (int k = 0; k < m; k++, at++) {
-                int code = SOUND_DATA[at >> 1] >> (at & 1) * 4 & 15, step = SOUND_STEP[size], up = step >> 3;
+                int code = data[at >> 1] >> (at & 1) * 4 & 15, step = SOUND_STEP[size], up = step >> 3;
                 if (code & 4) up += step; if (code & 2) up += step >> 1; if (code & 1) up += step >> 2;
                 now = constrain(code & 8 ? now - up : now + up, -32768, 32767); size = constrain(size + (code & 4 ? ((code & 3) + 1) * 2 : -1), 0, 88);
                 for (int j = 1, all = 3 * slow; j <= all; j++) b[(k * all + j - 1) * 2] = b[(k * all + j - 1) * 2 + 1] = last + (now - last) * j / all;
                 last = now;
             }
             send(b, m * 12 * slow);
-            if (xQueueReceive(wish, &s, 0)) goto again;
+            if (xQueueReceive(wish, &s, 0)) { free(mine); goto again; }
         }
+        free(mine);
     }
 }
 
@@ -81,9 +88,10 @@ int soundHear(int16_t* o, int most) {
     while (ear && have + 240 <= most && !i2s_channel_read(ear, b, sizeof b, &n, 0) && n == sizeof b) for (int i = 0; i < 240; i++) o[have++] = b[i * 2];
     return have;
 }
-void soundTone(float hz) { steady = hz; if (wish && hz > 0) { uint8_t x = SOUND_COUNT; xQueueOverwrite(wish, &x); } }
+void soundTone(float hz) { steady = hz; if (wish && hz > 0) { free(swapOwn(nullptr)); uint8_t x = SOUND_COUNT; xQueueOverwrite(wish, &x); } }
 void soundLoud(int v) {
     on = v; volume = v == 2 ? LOUD : QUIET;
     Wire.beginTransmission(0x18); Wire.write(0x32); Wire.write(volume); Wire.endTransmission();
 }
-void soundPlay(Sound s) { if (on && wish) { uint8_t x = s; xQueueOverwrite(wish, &x); } }
+void soundPlay(Sound s) { if (on && wish) { free(swapOwn(nullptr)); uint8_t x = s; xQueueOverwrite(wish, &x); } }      // one from the PC that still waits is out
+void soundOwn(uint8_t* data) { if (on && wish) { free(swapOwn(data)); uint8_t x = OWN; xQueueOverwrite(wish, &x); } else free(data); }

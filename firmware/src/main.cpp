@@ -58,16 +58,29 @@ static std::function<void()> queued;                     // waits until that one
 
 // ---------- light, battery ----------
 
-// The LED gets its power from the same pin that dims the screen (G38). While the screen is dimmed that power
-// flickers and the LED reads wrong colours. So: full power for a blink (0.4 ms), send the colour, dim again.
+// The LED gets its power from the same pin that dims the screen (G38). A dimmed screen means: that power goes off and on
+// 500 times a second, and then the LED stays dark. So when the light has something to say (PC desk, Check-up) the pin gets
+// full power, and everywhere else the LED is off while the screen is dimmed. More in HARDWARE.md.
 static uint8_t level = 0;
+// Green, red, blue, highest bit first. Shorter zeros than rgbLedWrite() of Arduino (0.4 us): this LED takes those for ones.
+static void ledSend(uint8_t r, uint8_t g, uint8_t b) {
+    rmt_data_t d[24]; const uint32_t v = g << 16 | r << 8 | b;
+    for (int i = 0; i < 24; i++) { const bool one = v >> (23 - i) & 1; d[i].level0 = 1; d[i].duration0 = one ? 8 : 3; d[i].level1 = 0; d[i].duration1 = one ? 4 : 9; }      // in 0.1 us
+    if (rmtInit(PIN_LED, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_1, 10000000)) rmtWrite(PIN_LED, d, 24, RMT_WAIT_FOR_EVER);
+}
+static bool ledFull = false;                            // full power right now, so the LED works
 static void led() {
-    uint32_t v = mode == DESK ? desk.alone ? 0 : desk.light : mode == PART && check.part == C_LIGHT ? checkLight() : LIGHT[prefs.getUChar("color", 1) % LIGHTS].rgb;               // 1 = light blue
+    const bool says = mode == DESK || (mode == PART && check.part == C_LIGHT);
+    uint32_t v = mode == DESK ? desk.alone ? 0 : desk.light : says ? checkLight() : LIGHT[prefs.getUChar("color", 1) % LIGHTS].rgb;               // 1 = light blue
+    static uint32_t sent = 1;
+    const uint8_t now = v && says ? 255 : level; ledFull = now == 255;
+    if (!ledFull) v = 0;
+    if (!ledFull && !sent) return screenLight(now);                            // it is dark already, don't flash the screen
     auto soft = [](uint8_t x) { return (uint8_t)(x * x / 255 * 2 / 5); };      // the eye sees dark tones too bright
-    screenLight(255); delayMicroseconds(60);
-    rgbLedWrite(PIN_LED, soft(v >> 16), soft(v >> 8), soft(v));
+    screenLight(255); delayMicroseconds(2100);                                 // new power starts with the next of the 500
+    ledSend(soft(v >> 16), soft(v >> 8), soft(v)); sent = v;
     delayMicroseconds(300);                                                    // the LED takes the colour over after this pause
-    screenLight(level);
+    screenLight(now);
 }
 static void light(uint8_t v) { level = v; led(); }
 // This screen goes fully black below about 75, so "low" stays well above that.
@@ -107,7 +120,7 @@ static void battery() {
 
 void jobStart(std::function<bool()> work) {
     static std::function<bool()> w; w = work;
-    job.done = job.total = 0; job.error = ""; job.step = ""; job.cancel = job.finished = job.ok = false; job.running = true;
+    job.done = job.total = 0; job.error = ""; job.step = ""; job.cancel = job.finished = job.ok = job.erases = job.sealed = false; job.running = true;
     xTaskCreatePinnedToCore([](void*) {
         bool ok = w();
         job.spare = uxTaskGetStackHighWaterMark(nullptr);
@@ -216,6 +229,7 @@ static void loadLists() {
     // Apps: the loaded one first, then the ones you keep on top, then A to Z
     auto used = [&](const String& p) { for (size_t i = 0; i < recent.size(); i++) if (recent[i].equalsIgnoreCase(p)) return (int)i; return 99; };
     List& a = lists[APPS]; String was = a.sel < (int)a.rows.size() ? a.rows[a.sel].title : String(), ready = loadedPath();
+    if (ready.length() && (!sdOk || ready[0] != '/')) files.push_back(ready);      // straight from the internet: it has no file
     std::sort(files.begin(), files.end(), [&](const String& x, const String& y) {
         int a = x == ready ? 0 : same(pins, x) ? 1 : 2, b = y == ready ? 0 : same(pins, y) ? 1 : 2;
         if (a == b && byUse) { a = used(x); b = used(y); }
@@ -227,7 +241,7 @@ static void loadLists() {
         a.rows.push_back({name, about, f == ready, picFor(name + " " + about), same(pins, f)});
         if (a.rows.back().title == was) a.sel = a.rows.size() - 1;
     }
-    a.empty = sdOk ? "No apps yet.\nPress Enter and\nget your first one." : "No SD card.\nPut one in and\npress Enter.";
+    a.empty = sdOk ? "No apps yet.\nPress Enter and\nget your first one." : "No SD card?\nOne app fits inside.\nEnter: get one.";
     keepSel(a);
 
     List& g = lists[GET]; String on = g.count() ? g.get(g.sel).title : String();
@@ -366,26 +380,36 @@ static void libFree() {                                // really give the memory
 
 // ---------- actions ----------
 
+static bool noCard = false;                            // remote control: pretend
+static void cardIn() { sdOk = listNew = extrasNew = true; loadLists(); mode = LIST; dirty = true; }
 static bool needCard(std::function<void()> then) {     // no card yet: look for one, then go on
     if (sdOk) return true;
-    busy("SD card", false, [] { job.step = "Looking for it"; return sdBegin() || job.fail("No SD card found. Push it in until it clicks. It has to be FAT32, not exFAT."); },
-         [then] { sdOk = listNew = extrasNew = true; loadLists(); mode = LIST; dirty = true; if (then) then(); });
+    busy("SD card", false, [] { job.step = "Looking for it"; return (!noCard && sdBegin()) || job.fail("No SD card found. Push it in until it clicks. It has to be FAT32, not exFAT."); },
+         [then] { cardIn(); if (then) then(); });
     return false;
+}
+static void maybeCard(std::function<void()> then) {    // the same, but it also works without one
+    static bool found; if (sdOk) return then();
+    busy("SD card", false, [] { job.step = "Looking for it"; found = !noCard && sdBegin(); return true; }, [then] { if (found) cardIn(); mode = LIST; then(); });
+}
+static bool hasFile(const String& f) { if (f[0] == '/') return true; say(appName(f), "It came without an SD card, so there is no file. Get it once more to keep it on the card."); return false; }
+static void knowing(std::function<void()> go) {
+    if (prefs.getBool("knows")) return go();
+    say("Good to know", "To come back to Dolphfine, switch the Cardputer off and on again. Pull the cable first, or it stays on.", [go] { prefs.putBool("knows", true); go(); });
 }
 static void play(const String& f) {
     recent.erase(std::remove_if(recent.begin(), recent.end(), [&](const String& s) { return s.equalsIgnoreCase(f); }), recent.end());
     recent.insert(recent.begin(), f); if (recent.size() > 20) recent.resize(20);
-    linesWrite(RECENT, recent);
+    if (sdOk) linesWrite(RECENT, recent);
     auto dive = [f] {                                              // the water comes up, then it starts
         String name = appName(f); Pic pic = picFor(name + " " + aboutApp(name)); soundPlay(S_START);
         const uint32_t takes = tween == 1 ? 450 : 1100;                // Motion: fast = no waiting
         for (uint32_t from = millis(); tween && millis() - from < takes;) { paintDive((millis() - from) * 1.1f / takes, name, pic); screenPush(); }
         startLoadedFirmware();
     };
-    if (isLoaded(f)) dive();
-    auto go = [f, dive] { busy(saveName(f), false, [f] { return installFirmware(f); }, dive); };
-    if (prefs.getBool("knows")) return go();
-    say("Good to know", "To come back to Dolphfine, switch the Cardputer off and on again.", [go] { prefs.putBool("knows", true); go(); });
+    if (isLoaded(f) || ((!sdOk || f[0] != '/') && f == loadedPath())) dive();       // only what is really inside
+    if (!sdOk || f[0] != '/') { loadLists(); dirty = true; return say("Not there any more", "This app was on the SD card. Is the card still in?"); }
+    knowing([f, dive] { busy(saveName(f), false, [f] { return installFirmware(f); }, dive); });
 }
 
 static void chooseWifi(std::function<void()> then);
@@ -394,10 +418,21 @@ static const Fw* sourceOf(const String& f) {                     // where a down
     for (auto& k : catalog) if (f.equalsIgnoreCase(targetOf(k))) return &k;
     return nullptr;
 }
+// Without a card: from the internet straight into the chip, then start it
+static void getInside(const String& t, std::function<bool()> work, const String& ask, bool sure) {
+    auto go = [=] { knowing([=] {
+        libFree(); std::vector<Fw>().swap(catalog); std::vector<uint8_t>().swap(offers); lists[GET].many = 0; listNew = true;       // 20 KB, the download needs them. loadLists() makes them again when it fails
+        busy(t, true, work, [] { startLoadedFirmware(); });
+    }); };
+    if (somethingLoaded()) say(ask, prefs.getString("name") + " and its settings will be gone. Only one app fits without an SD card.", go);
+    else if (sure) go(); else say(ask, "Get it now? It takes a minute.", go);
+}
 static void get(Fw f) {
-    if (!needCard([f] { get(f); })) return;
-    if (!wifiKnown()) return chooseWifi([f] { get(f); });
-    busy(f.name, true, [f] { return download(f.repo, f.file, targetOf(f)); }, [f] { showFile(targetOf(f)); });
+    maybeCard([f] {
+        if (!wifiKnown()) return chooseWifi([f] { get(f); });
+        if (!sdOk) return getInside(f.name, [f] { Version v; return versionNewest(f.repo, f.file, v) && downloadApp(v, f.name + ".bin"); }, "Replace the app?", true);
+        busy(f.name, true, [f] { return download(f.repo, f.file, targetOf(f)); }, [f] { showFile(targetOf(f)); });
+    });
 }
 static void addRepo(String r) {
     r.trim(); r.replace("https://", ""); r.replace("github.com/", "");
@@ -500,7 +535,7 @@ static void versionsOf(const Fw& f) { Fw k = f; showVersions(k.name, [k] { retur
 
 static const char* const GET_IT = "Get it now? It takes a minute. Your apps and settings stay.";
 static void update(bool sure) {                        // sure = no need to ask any more
-    if (!needCard([sure] { update(sure); })) return;
+    if (!sdOk) { static bool looked = false; if ((looked = !looked)) return maybeCard([sure] { update(sure); }); }
     if (!wifiKnown()) return chooseWifi([sure] { update(sure); });
     static Version found;
     busy("Update", true, [] { return versionNewest("lightskip/Dolphfine", "Dolphfine.bin", found); }, [sure] {
@@ -512,6 +547,7 @@ static void update(bool sure) {                        // sure = no need to ask 
                 busy("Update", false, [] { return installFirmware(UPDATE_FILE); }, [] { startLoadedFirmware(); });
             });
         };
+        if (!sdOk) return getInside("Dolphfine " + v.name, [v] { return downloadApp(v, "Dolphfine.bin"); }, "Update to " + v.name + "?", sure);
         if (sure) go(); else say("Version " + v.name + " is here", GET_IT, go);
     });
 }
@@ -527,20 +563,35 @@ static void gameKey(const Key& k) {
 }
 
 // Auto update: some seconds after the start it looks once for a new version and asks. Every version only once.
+static String heard;                                   // without a card: what GitHub said, in the other core's hands until its job is over
 static void autoUpdate(uint32_t idle) {
     static int step = 0;
-    if (step > 3 || mode != LIST || game.on || idle < 1500 || background || job.running || !sdOk) return;
+    if (step > 3 || mode != LIST || game.on || idle < 1500 || background || job.running) return;
     if (step == 0 && millis() > 6000) {
         step = prefs.getBool("autoup", true) && wifiKnown() ? 1 : 4;
         if (step == 1) wifiWarmUp();
     }
-    else if (step == 1 && wifiConnected()) { if (!listAt) listRefresh(); step = 2; }
+    else if (step == 1 && wifiConnected()) {
+        if (sdOk) { if (!listAt) listRefresh(); }
+        else {
+            background = listGetting = true;
+            jobStart([] {
+                Version v;
+                if (!versionNewest("lightskip/Dolphfine", "Dolphfine.bin", v)) return false;
+                heard = v.name;
+                return true;
+            });
+        }
+        step = 2;
+    }
     else if (step == 1 && millis() > 40000) { step = 4; if (tab != GET) wifiRest(); }                                      // no Wi-Fi here, try at the next start
     else if (step == 2) { step = 3; if (tab != GET) wifiRest(); }
     else if (step == 3) {
         step = 4;
+        if (newerThan(heard, newest)) { newest = heard; screenNews = newerThan(newest, VERSION); }
         if (!screenNews || prefs.getString("asked") == newest) return;
-        prefs.putString("asked", newest); say("Version " + newest + " is here", GET_IT, [] { update(true); });
+        prefs.putString("asked", newest);
+        say("Version " + newest + " is here", sdOk ? GET_IT : "Get it now?", [] { update(true); });
     }
 }
 static int checkSel = 0;
@@ -813,9 +864,14 @@ static void handleKey(const Key& k) {
             case K_DOWN: if (tab == SETUP) setupSel = (setupSel + 1) % SETTINGS; else move(l, 1); break;
             case K_LEFT: setTab(tab - 1); break;
             case K_RIGHT: setTab(tab + 1); break;
-            case K_TAB: if (tab == SETUP && setupSel == SET_DESK) prefs.putBool("desk", !prefs.getBool("desk", true)); else if (tab == EXPLORER && needCard(nullptr)) openMenu(); else if (tab == APPS && l.count()) openAppMenu(); else if (tab == GET) openGetMenu(); break;
+            case K_TAB:
+                if (tab == SETUP && setupSel == SET_DESK) prefs.putBool("desk", !prefs.getBool("desk", true));
+                else if (tab == EXPLORER && needCard(nullptr)) openMenu();
+                else if (tab == APPS && l.count() && needCard(nullptr) && hasFile(files[l.sel])) openAppMenu();
+                else if (tab == GET) openGetMenu();
+                break;
             case K_ESC: if (tab == EXPLORER && folder != "/") folderUp(); else setTab(APPS); break;
-            case K_DEL: if (l.count()) { if (tab == EXPLORER) removeItem(filesJoin(folder, items[l.sel].name), items[l.sel].folder); else if (tab == APPS) removeItem(files[l.sel]); } break;
+            case K_DEL: if (l.count()) { if (tab == EXPLORER) removeItem(filesJoin(folder, items[l.sel].name), items[l.sel].folder); else if (tab == APPS && needCard(nullptr) && hasFile(files[l.sel])) removeItem(files[l.sel]); } break;
             case K_CHAR: if (tab == APPS && k.ch >= '1' && k.ch <= '9') { if (k.ch - '1' < l.count()) l.sel = k.ch - '1'; }        // 1 to 9: that app
                          else if (tab == APPS || tab == EXPLORER) jump(l, k.ch);
                          else if (tab == SETUP) { for (int i = 1; i <= SETTINGS; i++) { int s = (setupSel + i) % SETTINGS; if (tolower(SETTING[s][0]) == tolower(k.ch)) { setupSel = s; break; } } }
@@ -823,7 +879,6 @@ static void handleKey(const Key& k) {
                          break;
             case K_ENTER:
                 if (tab == APPS) {
-                    if (!needCard(nullptr)) break;
                     if (l.count()) play(String(files[l.sel])); else setTab(GET);
                 }
                 else if (tab == EXPLORER) {
@@ -881,7 +936,7 @@ static void handleKey(const Key& k) {
         else if (k.code != K_CHAR) leaveSearch();
         break;
     case WORKING:
-        if (canCancel && k.code == K_ESC) job.cancel = true;
+        if (canCancel && !job.sealed && k.code == K_ESC) job.cancel = true;
         else if (k.code == K_ENTER && canPlay()) playGame();
         break;
     case MESSAGE:
@@ -947,7 +1002,7 @@ static String loadDetail() {
     if (!job.total) { total = 0; return ""; }
     if (total != job.total || job.done < start) { total = job.total; from = millis(); start = job.done; left = -1; shown = 0; }
     uint32_t ms = millis() - from, got = job.done - start;
-    if (ms > 2500 && got > total / 50 && millis() - shown > 1000) { shown = millis(); left = (uint64_t)ms * (total - job.done) / got / 1000 + 1; }
+    if (ms > 2500 && got > total / 50 && millis() - shown > 1000) { shown = millis(); left = (uint64_t)ms * (total - min((uint32_t)job.done, total)) / got / 1000 + 1; }
     String time = left < 0 ? String() : left < 60 ? String(left) + " s left" : String((left + 30) / 60) + " min left";
     if (!canCancel) return time;                          // copying: the megabytes would only confuse
     return String(job.done / 1048576.0f, 1) + " of " + String(total / 1048576.0f, 1) + " MB" + (time.length() ? "  " + time : time);
@@ -967,7 +1022,7 @@ static void paint() {
     switch (mode) {
     case LIST: {
         if (tab == SETUP) { paintSetup(setupView(), setupSel, setupScroll, tabGlide, bob, bat); break; }
-        if (tab == APPS) { paintAppsTab(!sdOk ? "Enter: look again   > tabs" : files.empty() ? "Enter: go to Get" : "Enter: start  Tab: more  > tabs"); break; }
+        if (tab == APPS) { paintAppsTab(files.empty() ? "Enter: go to Get" : "Enter: start  Tab: more  > tabs"); break; }
         if (tab == EXPLORER) {
             bool f = lists[EXPLORER].count() && items[lists[EXPLORER].sel].folder;
             paintExplorer(lists[EXPLORER], items, folder, readyFile, tabGlide, bob, !sdOk ? "Enter: look again   < > tabs" : f ? "Enter: open  Tab: options  esc: up" : "Enter: options   esc: up", bat);
@@ -996,7 +1051,7 @@ static void paint() {
         }
         break;
     case WORKING:
-        paintProgress(title, job.cancel ? "Stopping" : (const char*)job.step, loadPart(), loadDetail(), canPlay() ? "Enter: play   esc: stop" : canCancel ? "esc: stop" : "Keep it switched on", !canCancel);
+        paintProgress(title, job.cancel ? "Stopping" : (const char*)job.step, loadPart(), loadDetail(), canPlay() ? "Enter: play   esc: stop" : canCancel && !job.sealed ? "esc: stop" : "Keep it switched on", !canCancel || job.erases);
         break;
     case MESSAGE: paintMessage(title, message, onYes ? "Enter: yes   esc: no" : "Enter: ok"); break;
     case POWER: paintPower(mvLog, mvCount, (int)batMv, bat, charging, HWCDC::isPlugged(), "Enter: cable moved   esc: back"); break;
@@ -1036,7 +1091,8 @@ static void remote() {
             case 'S': Serial.write("PIC!"); { uint8_t* p = (uint8_t*)screenPixels(); for (size_t i = 0; i < 64800; ) i += Serial.write(p + i, min<size_t>(1024, 64800 - i)); } Serial.flush(); continue;
             case 'C': delay(2); tankTest = (usbRead() - '0') * 11; tank = true; tankAt = millis(); continue;               // preview: C0..C9 charging picture
             case 'G': busy("Practice", true, [] { job.step = "Testing"; for (job.total = 600; job.done < 600 && !job.cancel; job.done = job.done + 1) delay(100); return job.done == 600 || job.fail(""); }, [] { mode = LIST; dirty = true; }); continue;   // a pretend download of a minute
-            case 'K': { loadPics = loadGap = 0; memset(loadBig, 0, sizeof loadBig); { uint32_t a, b; loaderStats(a, b); } String f = files[lists[APPS].sel]; busy(saveName(f), false, [f] { return installFirmware(f); }, [] { mode = LIST; dirty = true; uint32_t hand, gap; loaderStats(hand, gap); Serial.printf("\nloading: %u + %u pictures in %u ms, longest gap %u ms\n", loadPics, hand, loadLast - loadFrom, gap); Serial.printf("without those made while erasing: longest %u ms at %u of %u (%s), %u below 50 ms, %u below 100, %u below 200, %u above\n", loadGap, loadAt, job.total, loadStep, loadBig[0], loadBig[1], loadBig[2], loadBig[3]); }); continue; }   // really copies the selected app, but does not start it
+            case 'F': if (job.running || mode != LIST) continue; noCard = true; sdOk = false; listNew = extrasNew = true; loadLists(); dirty = true; continue;               // pretend there is no SD card until the next start
+            case 'K': { if (!sdOk || files.empty() || files[lists[APPS].sel][0] != '/') continue; loadPics = loadGap = 0; memset(loadBig, 0, sizeof loadBig); { uint32_t a, b; loaderStats(a, b); } String f = files[lists[APPS].sel]; busy(saveName(f), false, [f] { return installFirmware(f); }, [] { mode = LIST; dirty = true; uint32_t hand, gap; loaderStats(hand, gap); Serial.printf("\nloading: %u + %u pictures in %u ms, longest gap %u ms\n", loadPics, hand, loadLast - loadFrom, gap); Serial.printf("without those made while erasing: longest %u ms at %u of %u (%s), %u below 50 ms, %u below 100, %u below 200, %u above\n", loadGap, loadAt, job.total, loadStep, loadBig[0], loadBig[1], loadBig[2], loadBig[3]); }); continue; }   // really copies the selected app, but does not start it
             case 'V': for (uint32_t i = mvCount > MV_LOG ? mvCount - MV_LOG : 0; i < mvCount; i++) { uint16_t v = mvLog[i % MV_LOG]; Serial.printf("%u %u %d %d %d\n", i * 2, v & MV_VALUE, !!(v & MV_CHARGING), !!(v & MV_PC), !!(v & MV_MARK)); } Serial.println("end"); continue;   // second, mV, charging, pc, mark
             case 'J': leapT = 0; continue;                                                                                      // jump, dolphin
             case 'Q': { delay(2); leanTest = (usbRead() - '5') * 0.12f; continue; }                                         // Q0..Q9: pretend it is tilted, Q5 = flat
@@ -1063,6 +1119,9 @@ static void remote() {
 }
 
 // ---------- start and main loop ----------
+
+// We never set a time zone. The C library would look for one and bring 8 KB along for reading it (see platformio.ini).
+extern "C" void __wrap__tzset_unlocked_r(struct _reent*) {}
 
 // If it ever crashes, remember where. The key "I" of the remote control shows it after the restart.
 static RTC_NOINIT_ATTR struct { uint32_t magic, n, at[16]; char why[40]; } crash;
@@ -1173,7 +1232,7 @@ void loop() {
         if (!rested && !job.running) { rested = true; wifiRest(); }
         if (desk.leave) { deskClose(); inside = false; mode = LIST; dirty = true; awake = millis(); light(); ledAt = millis(); return; }
         if (desk.fresh) { desk.fresh = false; light(LEVELS[desk.alone ? 0 : desk.bright]); ledAt = millis(); }
-        else if (level > LEVELS[0] && millis() - ledAt > 3000) { ledAt = millis(); led(); }
+        else if (ledFull && millis() - ledAt > 3000) { ledAt = millis(); led(); }
         keysWait(desk.alone ? 20 : 1);
         return;
     }
@@ -1208,6 +1267,7 @@ void loop() {
         }
         awake = millis();
         bool quiet = rang; rang = false;
+        if (!job.ok && !sdOk) { loadLists(); dirty = true; }
         if (job.ok) { if (job.total) { if (!quiet) soundPlay(S_DONE); leapT = 0; } onDone(); }
         else if (job.error.length()) { if (!quiet) soundPlay(S_ERROR); auto again = onRetry; onRetry = nullptr; say("That did not work", job.error + (again ? " Enter: try again." : ""), again); }
         else { mode = LIST; dirty = true; }
@@ -1298,5 +1358,5 @@ void loop() {
     was = charging;
     if (tank && (tween ? millis() - drawn > 33 : millis() - drawn > 1000)) { drawn = millis(); dirty = true; }
     if (!sleepy && idle > DIM_MS[dim]) { sleepy = true; light(LEVELS[0]); }   // 95 looked like switched off
-    if (!sleepy && millis() - ledAt > 3000) { ledAt = millis(); led(); }   // on a dark screen this blink shows as a flash
+    if (ledFull && millis() - ledAt > 3000) { ledAt = millis(); led(); }   // in case the LED missed it
 }

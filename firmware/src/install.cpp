@@ -8,10 +8,12 @@
 //
 // Dolphfine itself is never touched, and otadata stays blank until the very end.
 // So if the battery dies half way, you just end up back in Dolphfine.
+// Without a card the same happens straight from the download, only that there is nowhere to save the old settings.
 #include "install.h"
 #include "files.h"
 #include "job.h"
 #include "loader.h"
+#include "plan.h"
 #include <Preferences.h>
 #include <SD.h>
 #include <SPI.h>
@@ -27,16 +29,8 @@
 
 extern Preferences prefs;
 
-constexpr uint32_t TABLE = 0x8000, NVS = 0x9000, NVS_SIZE = 0x5000, OTADATA = 0xE000;
-constexpr uint32_t APP = 0x1A0000, FLASH_END = 0x800000, BLOCK = 0x10000, SECTOR = 0x1000;
-
-struct __attribute__((packed)) Entry { uint16_t magic; uint8_t type, sub; uint32_t off, size; char label[16]; uint32_t flags; };
-static_assert(sizeof(Entry) == 32);
-struct DataPart { Entry e; uint32_t fileOff, fileLen; };
-struct Plan { uint32_t appOff = 0, appLen = 0; std::vector<DataPart> data; };
-
 static uint8_t* buf = nullptr;                   // one 64 KB block is too much RAM, 16 KB is plenty
-constexpr uint32_t BUF = 0x4000;
+static uint32_t BUF = 0x4000;
 static SPIClass sdSpi(FSPI);
 
 bool sdBegin() {
@@ -99,76 +93,14 @@ void firmwareMoved(const String& from, const String& to) {
 
 // ---------- understanding a .bin file ----------
 
-// Length of the program starting at `off`, 0 if there is none. wrongChip is set for other devices.
-static uint32_t imageLength(File& f, uint32_t off, bool& wrongChip) {
-    uint8_t h[24];
-    if (!f.seek(off) || f.read(h, 24) != 24 || h[0] != 0xE9 || h[1] == 0 || h[1] > 16) return 0;
-    if ((h[12] | h[13] << 8) != 9) { wrongChip = true; return 0; }          // 9 = ESP32-S3
-    uint32_t pos = off + 24;
-    for (int i = 0; i < h[1]; i++) {
-        uint32_t s[2];
-        if (!f.seek(pos) || f.read((uint8_t*)s, 8) != 8 || s[1] > FLASH_END) return 0;
-        pos += 8 + s[1];
+struct Card : Source {
+    File& f; uint32_t at = UINT32_MAX;
+    Card(File& file) : f(file) { size = f.size(); }
+    bool read(uint32_t off, uint8_t* dst, uint32_t n) override {
+        if (off != at && !f.seek(off)) return false;
+        bool ok = f.read(dst, n) == n; at = ok ? off + n : UINT32_MAX; return ok;
     }
-    uint32_t len = ((pos - off) + 16) & ~15u;                               // checksum, padded to 16
-    return len + (h[23] ? 32 : 0);
-}
-
-static bool makePlan(File& f, Plan& p) {
-    bool wrongChip = false;
-    Entry e; std::vector<Entry> table;
-    if (f.size() > 0x9000) {
-        for (int i = 0; i < 95; i++) {
-            f.seek(TABLE + i * 32);
-            if (f.read((uint8_t*)&e, 32) != 32 || e.magic != 0x50AA) break;
-            table.push_back(e);
-        }
-    }
-    // Full file: has its own table. Some also pack another launcher ("test" app, 0x20), so look at that last.
-    for (bool launcherToo : {false, true}) for (auto& t : table) {
-        if (t.type == 0 && !p.appLen && (launcherToo || t.sub != 0x20)) { p.appLen = imageLength(f, t.off, wrongChip); p.appOff = t.off; }
-    }
-    bool full = p.appLen;
-    if (!full) { p.appOff = 0; p.appLen = imageLength(f, 0, wrongChip); }  // plain program
-    if (!p.appLen) return job.fail(wrongChip ? "This file is for a different device." : "This is not a firmware file.");
-    if (p.appOff + p.appLen > f.size()) return job.fail("The file is incomplete. Download it again.");
-
-    uint32_t next = APP + ((p.appLen + BLOCK - 1) & ~(BLOCK - 1));
-    if (next > FLASH_END) return job.fail("Too big for the Cardputer.");
-    uint32_t room = FLASH_END - next;
-
-    if (full) {
-        uint32_t want = 0; int biggest = -1;
-        for (auto& t : table) {
-            // nvs, otadata, phy and coredump (sub types 0..3) are ours or not needed
-            if (t.type != 1 || strncmp(t.label, "dolph", 16) == 0 || (t.sub <= 3 && strncmp(t.label, "nvs", 16) == 0) || t.sub == 0 || t.sub == 1 || t.sub == 3) continue;
-            uint32_t inFile = t.off < f.size() ? min<uint32_t>(t.size, f.size() - t.off) : 0;
-            t.size = (t.size + SECTOR - 1) & ~(SECTOR - 1);
-            p.data.push_back({t, t.off, inFile});
-            want += t.size;
-            if (biggest < 0 || t.size > p.data[biggest].e.size) biggest = p.data.size() - 1;
-        }
-        if (want > room) {                                                 // shrink the biggest file area
-            auto& b = p.data[biggest];
-            uint32_t over = want - room;
-            if (over + 0x10000 > b.e.size) return job.fail("Too big for the Cardputer.");
-            b.e.size -= over;
-            if (b.fileLen > b.e.size) {
-                f.seek(b.fileOff);                                         // packed files can't be cut, blank can
-                for (uint32_t i = 0; i < b.fileLen; i += BUF) {
-                    size_t n = f.read(buf, min(BUF, b.fileLen - i));
-                    for (size_t k = 0; k < n; k++) if (buf[k] != 0xFF) return job.fail("Too big for the Cardputer.");
-                }
-                b.fileLen = 0;
-            }
-        }
-    } else if (room >= 0x20000) {
-        Entry s{0x50AA, 1, 0x82, 0, min<uint32_t>(room, 0x100000), "spiffs", 0};
-        p.data.push_back({s, 0, 0});
-    }
-    for (auto& d : p.data) { d.e.off = next; next += d.e.size; }
-    return true;
-}
+};
 
 // ---------- flash helpers ----------
 
@@ -185,6 +117,7 @@ static bool blank(uint32_t off, uint32_t len) {
 }
 static bool erase(uint32_t off, uint32_t len) {
     for (uint32_t i = 0; i < len;) {
+        if (job.cancel) return false;
         uint32_t a = off + i, n = (a % BLOCK == 0 && len - i >= BLOCK) ? BLOCK : SECTOR;
         if (!blank(a, n) && !loaderErase(a, n)) return job.fail("Internal memory error (erase).");
         i += n; job.done = job.done + n / 4;
@@ -192,12 +125,12 @@ static bool erase(uint32_t off, uint32_t len) {
     return true;
 }
 // Erases `area` bytes at `off`, then copies `len` bytes from the file there.
-static bool copyIn(File& f, uint32_t from, uint32_t len, uint32_t off, uint32_t area) {
+static bool copyIn(Source& f, uint32_t from, uint32_t len, uint32_t off, uint32_t area) {
     if (!erase(off, area)) return false;
-    if (len && !f.seek(from)) return job.fail("Could not read the SD card.");
-    for (uint32_t i = 0; i < len; i += BUF) {
-        uint32_t n = min(BUF, len - i); breathe();
-        if (f.read(buf, n) != n) return job.fail("Could not read the SD card.");
+    uint32_t block = f.stream ? 4096 : BUF;
+    for (uint32_t i = 0; i < len; i += block) {
+        uint32_t n = min(block, len - i); breathe();
+        if (!f.read(from + i, buf, n)) return f.stream ? false : job.fail("Could not read the SD card.");
         for (uint32_t k = n; k & 3; k++) buf[k] = 0xFF;
         if (esp_flash_write(nullptr, buf, off + i, (n + 3) & ~3u)) return job.fail("Internal memory error (write).");
         job.done = job.done + n;
@@ -272,18 +205,21 @@ static bool writeTable(const Plan& p) {
     };
     for (auto& d : p.data) all.push_back(d.e);
     size_t n = all.size() * 32;
+    if (n > 94 * 32) return job.fail("Internal memory error (table).");       // the bootloader would refuse it, and then nothing starts
     memcpy(t, all.data(), n);
     md5_context_t c; esp_rom_md5_init(&c); esp_rom_md5_update(&c, t, n);
     t[n] = t[n + 1] = 0xEB; esp_rom_md5_final(t + n + 16, &c);
 
-    uint8_t* now = t + SECTOR;
-    esp_flash_read(nullptr, now, TABLE, SECTOR);
-    if (memcmp(now, t, SECTOR) == 0) return true;
+    auto there = [t] {                                                     // is it in the flash like this?
+        uint8_t now[256];
+        for (uint32_t i = 0; i < SECTOR; i += sizeof now) if (esp_flash_read(nullptr, now, TABLE + i, sizeof now) || memcmp(now, t + i, sizeof now)) return false;
+        return true;
+    };
+    if (there()) return true;
     for (int tries = 0; tries < 3; tries++) {
         esp_flash_erase_region(nullptr, TABLE, SECTOR);
         esp_flash_write(nullptr, t, TABLE, SECTOR);
-        esp_flash_read(nullptr, now, TABLE, SECTOR);
-        if (memcmp(now, t, SECTOR) == 0) return true;
+        if (there()) return true;
     }
     return job.fail("Internal memory error (table).");
 }
@@ -299,40 +235,62 @@ static bool writeTable(const Plan& p) {
     esp_restart();
 }
 
-static bool install(const String& path) {
-    File f = SD.open(path);
-    if (!f) return job.fail("File not found on the SD card.");
+// A download gets written while its plan is being made, because nothing can be read twice.
+static bool writeImage(Image& im, uint32_t n) {
+    if (!im.used) {                                                        // from here on the old app is gone
+        prefs.remove("loaded");
+        if (prefs.isKey("loaded") || esp_flash_erase_region(nullptr, OTADATA, 0x2000)) return job.fail("Internal memory error (erase).");
+    }
+    for (; im.erased < im.used + n; im.erased += BLOCK) if (!loaderErase(APP + im.erased, BLOCK)) return job.fail("Internal memory error (erase).");
+    breathe(); job.done = job.done + n;
+    return !esp_flash_write(nullptr, im.buf, APP + im.used, n) || job.fail("Internal memory error (write).");
+}
+
+static bool install(Source& f, const String& path) {
     Plan p;
-    job.step = "Checking the file";
-    if (!makePlan(f, p)) return false;
-    String sig = signature(path), name = saveName(path), nvsSave = String(SAVES) + "/" + name + "/settings.sav";
-
-    keepSizes(p, name);
-
-    WiFi.mode(WIFI_OFF);
-    nvs_flash_deinit();
+    if (!f.stream) job.step = "Checking the file";
     esp_flash_set_dangerous_write_protection(esp_flash_default_chip, false);   // allows writing the table
-    if (!saveCurrent()) return false;
-
-    uint32_t appArea = (p.appLen + BLOCK - 1) & ~(BLOCK - 1), total = appArea / 4 + p.appLen;
-    for (auto& d : p.data) total += d.e.size / 4 + d.fileLen;
-    job.done = 0; job.total = total;
-
-    job.step = "Copying";
-    prefs.remove("loaded");
-    esp_flash_erase_region(nullptr, OTADATA, 0x2000);
-    if (!copyIn(f, p.appOff, p.appLen, APP, appArea)) return false;
+    if (auto error = makePlan(f, p, buf, f.stream ? writeImage : nullptr)) return !job.cancel && !job.error.length() && job.fail(error);
+    String sig = f.stream ? path : signature(path), name = saveName(path), nvsSave = String(SAVES) + "/" + name + "/settings.sav";
+    uint32_t appArea = (p.appLen + BLOCK - 1) & ~(BLOCK - 1), rest = NVS_SIZE / 4;
+    if (!f.stream) {
+        keepSizes(p, name);
+        WiFi.mode(WIFI_OFF);
+        nvs_flash_deinit();
+        if (!saveCurrent()) return false;
+    }
+    for (auto& d : p.data) rest += d.e.size / 4 + d.fileLen;
+    job.done = f.stream ? p.appLen : 0; job.total = (f.stream ? 0 : appArea / 4) + p.appLen + rest;
+    if (!f.stream) {
+        job.step = "Copying";
+        prefs.remove("loaded");
+        esp_flash_erase_region(nullptr, OTADATA, 0x2000);
+        if (!copyIn(f, p.appOff, p.appLen, APP, appArea)) return false;
+    }
 
     esp_partition_pos_t pos{APP, appArea}; esp_image_metadata_t meta{};
     if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &meta)) return job.fail("The copy is damaged. Download the firmware again.");
 
     for (auto& d : p.data) {
-        File s = SD.open(savePath(name, d.e));
-        if (s && s.size() <= d.e.size) { job.step = "Bringing back your files"; if (!copyIn(s, 0, s.size(), d.e.off, d.e.size)) return false; }
+        if (d.blank) {                                                     // did not fit: only fine when it is empty
+            for (uint32_t i = 0, n; i < d.fileLen; i += n) {
+                n = min<uint32_t>(4096, d.fileLen - i); breathe();
+                if (!f.read(d.fileOff + i, buf, n)) return false;
+                for (uint32_t k = 0; k < n; k++) if (buf[k] != 0xFF) return job.fail("Too big for the Cardputer.");
+            }
+            d.fileLen = 0;
+        }
+        File s = f.stream ? File() : SD.open(savePath(name, d.e));
+        if (s && s.size() <= d.e.size) { job.step = "Bringing back your files"; Card saved(s); if (!copyIn(saved, 0, s.size(), d.e.off, d.e.size)) return false; }
         else if (!copyIn(f, d.fileOff, d.fileLen, d.e.off, d.e.size)) return false;
     }
-    File s = SD.exists(nvsSave) ? SD.open(nvsSave) : File();
-    if (!copyIn(s, 0, s ? min<uint32_t>(s.size(), NVS_SIZE) : 0, NVS, NVS_SIZE)) return false;
+    if (!f.finish()) return false;
+    job.sealed = true;                                                     // from here on it can not be stopped any more
+    if (job.cancel) return false;
+    if (f.stream) { WiFi.mode(WIFI_OFF); nvs_flash_deinit(); }              // it needed Wi-Fi until now, and Wi-Fi needs nvs
+    File s = !f.stream && SD.exists(nvsSave) ? SD.open(nvsSave) : File();
+    Card saved(s);
+    if (!copyIn(saved, 0, s ? min<uint32_t>(s.size(), NVS_SIZE) : 0, NVS, NVS_SIZE)) return false;
     if (!writeTable(p)) return false;
     prefs.putString("name", name);
     prefs.putString("loaded", sig);
@@ -382,12 +340,20 @@ bool startFresh(const String& path) {
     return !SD.exists(dir) || filesDelete(dir);
 }
 
-bool installFirmware(const String& path) {
+bool installSource(Source& f, const String& path) {
     if (isGuest()) return job.fail("Switch off and on first.");        // we run from the place for apps, this would erase us
+    BUF = f.stream ? 4096 : 16384;                                     // a download needs the memory itself
     buf = (uint8_t*)heap_caps_malloc(BUF, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
-    if (!buf) return job.fail("Out of memory. Switch off and on.");
-    bool ok = install(path);
-    if (!ok) nvs_flash_init();                                         // it was closed for the copying, and Wi-Fi does not work without it
-    free(buf); buf = nullptr;
+    if (!buf) { BUF = 16384; return job.fail("Out of memory. Switch off and on."); }
+    bool ok = install(f, path);
+    if (!ok) nvs_flash_init();                                         // Wi-Fi needs it after a failed copy
+    free(buf); buf = nullptr; BUF = 16384;
     return ok;
+}
+
+bool installFirmware(const String& path) {
+    File f = SD.open(path);
+    if (!f) return job.fail("File not found on the SD card.");
+    Card card(f);
+    return installSource(card, path);
 }

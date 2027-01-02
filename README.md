@@ -21,7 +21,7 @@ Its dark twin **ORCUS** is built in too (*Setup > Look*): the same sea from stra
 | Tab | small menu with more |
 | any letter | jump to a name, or search |
 
-**To get back to Dolphfine from any firmware: switch the Cardputer off and on.**
+**To get back to Dolphfine from any firmware: switch the Cardputer off and on. Pull the cable first, with a cable in it just stays on.**
 
 Is a name too long? Stay on it for a second and it slides past.
 
@@ -85,6 +85,17 @@ SD card
 ```
 
 When you switch from one firmware to another, its settings are saved to `saves` and come back next time. Those settings can include Wi-Fi passwords, so don't give the card away.
+
+## What comes in version 1.8
+
+Not released yet. The code is here, you can [build it yourself](#changing-things-yourself).
+
+| New | What it does | State |
+|---|---|---|
+| Works without an SD card | *Get* loads one app from the internet straight into the Cardputer. A new one replaces it, Dolphfine asks first. Updates work without a card too | works |
+| PC desk | the Cardputer next to your PC: clock, weather, eight big keys, and a dolphin that says when somebody needs you. Needs [Dolphfine Desk](https://github.com/lightskip/Dolphfine-Desk) on the PC | works |
+| Brightness | the lower steps could be completely black, now all four light up | fixed |
+| Light on the back | it could show a wrong color and flicker. It only works at full brightness, screen and light share one wire | fixed |
 
 ## What is in version 1.7
 

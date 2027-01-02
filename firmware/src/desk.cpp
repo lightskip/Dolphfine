@@ -147,6 +147,11 @@ void deskPacket() {
         if (!ok) broken = true; else if (whole) broken = false;       // only a whole picture makes it good again
         return;
     }
+    if (type == 'A') {                                    // a sound of its own, at most a second
+        uint8_t* s = desk.on && left && left <= 8192 ? (uint8_t*)malloc(left + 4) : nullptr;
+        if (s) { *(uint32_t*)s = left; const uint32_t n = left; if (take(s + 4, n) == n) soundOwn(s); else free(s); }
+        return skipRest();
+    }
     // Small ones. R and J put the whole picture right again, S tells how it went
     const uint32_t want = type == 'L' ? 3 : type == 'T' ? left == 5 ? 5 : 4 : type == 'B' || type == 'N' ? 1 : 0;
     if (left != want || (want && take(b, want) != want)) { broken = true; return skipRest(); }

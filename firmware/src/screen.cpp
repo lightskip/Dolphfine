@@ -20,7 +20,7 @@ public:
         p.offset_x = 52; p.offset_y = 40; p.invert = true; p.readable = false; p.bus_shared = false;
         panel.config(p);
         auto l = light.config();
-        l.pin_bl = 38; l.freq = 44100; l.pwm_channel = 7;
+        l.pin_bl = 38; l.freq = 500; l.pwm_channel = 7;      // seen by eye on 2027-01-02: 256 and 1000 are calm, 2000 flickers, much faster is black
         light.config(l); panel.setLight(&light);
         setPanel(&panel);
     }

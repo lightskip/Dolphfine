@@ -20,6 +20,7 @@ bool download(const String& repo, const String& pattern, const String& target);
 
 // Every version there is, newest first. For going back when the newest one has a problem.
 struct Version { String name, info, url, sha; };
+bool downloadApp(const Version& v, const String& name);
 bool versionsGithub(const String& repo, const String& pattern, std::vector<Version>& out, int most);   // job
 bool versionsLibrary(const String& id, std::vector<Version>& out);                           // job
 bool versionNewest(const String& repo, const String& pattern, Version& out);                 // job, no test versions

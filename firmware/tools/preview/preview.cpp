@@ -63,10 +63,21 @@ int main() {
         paintList(g, 2, 2, 0, "Enter: download   < > tabs", 62); keep("get"); for (int i = 0; i < SETTINGS; i += 4) { paintSetup(s, i, constrain(i - 1, 0, SETTINGS - setupRows()), 3, 0, i ? 62 : 9); keep(("setup" + std::to_string(i)).c_str()); }
         paintApps(l, 0, 0, "", 62); paintMenu({"Start", "Keep on top", "Get newest", "Older versions", "Show as tiles", "Sort: last used", "Details", "Start fresh", "Show file", "Delete"}, 5, 1); keep("menu"); paintGrid(l, 0, 0, 0, "", 62); paintMenu({"Read", "Copy", "Cut"}, 0, 1); keep("menu2");
         l.sel = 5; l.rows[0].star = true; paintGrid(l, 0, 0, 0, "Enter: start", 62); keep("grid"); l.sel = 10; paintGrid(l, gridCols() == 4 ? 1 : 2, 0, 0, "Enter: start", 62); keep("grid2"); l.rows[0].star = false;
-        load("Bruce", "Downloading", .62f, "2.7 of 4.4 MB  9 s left", "Enter: play   esc: stop"); keep("progress"); load("Dolphfine Chess 2.0", "Bringing back your files", .62f, "2.7 of 4.4 MB  9 s left", "esc: stop"); keep("progress2"); load("Bruce", "Looking for Wi-Fi", -1, "", "esc: stop"); keep("progress3"); paintMessage("Good to know", "To come back to Dolphfine, switch the Cardputer off and on again.", "Enter: yes   esc: no"); keep("message");
+        load("Bruce", "Downloading", .62f, "2.7 of 4.4 MB  9 s left", "Enter: play   esc: stop"); keep("progress"); load("Dolphfine Chess 2.0", "Bringing back your files", .62f, "2.7 of 4.4 MB  9 s left", "esc: stop"); keep("progress2"); load("Bruce", "Looking for Wi-Fi", -1, "", "esc: stop"); keep("progress3"); paintMessage("Good to know", "To come back to Dolphfine, switch the Cardputer off and on again. Pull the cable first, or it stays on.", "Enter: yes   esc: no"); keep("message");
         paintInput("Password for My Wi-Fi", "lightskip/Dolph", "Enter: done   esc: back", true); keep("input"); int used = paintReader("notes.txt", letter, 0, strlen(letter)); keep("reader"); paintReader("notes.txt", letter + used, used, strlen(letter)); keep("reader2");
         paintCharging(37, 9.3); keep("charge"); paintDeskClock(1798797720); keep("desk"); paintDeskClock(0); keep("desk0"); paintCheckup(5, 1); keep("check"); paintSplash(1); keep("splash"); if (look == 3) { paintSplash(0); keep("s0"); paintSplash(.45f); keep("s1"); paintSplash(.75f); keep("s2"); paintSplash(2.6f); keep("s3"); for (int i = 0; i < 5; i++) { paintApps(l, 0, 0, "", 62); paintDive(.12f + i * .19f, "Bruce", WAVES); keep(("dive" + std::to_string(i)).c_str()); } l.sel = 2; l.scroll = 1.5f; paintApps(l, 0, 0, "Enter: start", 62); keep("glide"); paintApps(l, .4f, 0, "", 62); paintSlide(.3f, 1); keep("slide"); List q = l; q.search = true; q.head = "bru"; q.tiles = true; paintList(q, 0, 0, 0, "Enter: get  Tab: more  >: star", 62); keep("search"); leapT = .5f; paintSetup(s, 1, 0, 3, 0, 62); paintLeap(); keep("leap"); leapT = -1; for (int i = 0; i < 5; i++) { load("Dolphfine Chess", "Copying", i * .25f, "12 s left", "Keep it switched on", 1.2f + i * .9f); keep(("load" + std::to_string(i)).c_str()); } } paintWeb("192.168.1.20", "1234", "Same Wi-Fi needed", "esc: close the page"); keep("web");
         Game gm; gm.start(1); for (int i = 0; i < 90; i++) gm.step(.03f); paintGame(gm, "Bruce", 40, false); keep("game");
+    }
+    // without an SD card: the longest texts, in normal and big
+    for (bool big : {false, true}) {
+        screenLook(0, big); water = {}; const std::string pre = big ? "nocard_big_" : "nocard_"; int n = 0;
+        List none; none.empty = "No SD card?\nOne app fits inside.\nEnter: get one."; paintApps(none, 0, 0, "Enter: go to Get", 62); save((pre + "apps").c_str());
+        for (auto& m : std::vector<std::pair<const char*, const char*>>{
+            {"Replace the app?", "Ultimate Remote and its settings will be gone. Only one app fits without an SD card."},
+            {"Update to 1.10?", "M5Stack Cardputer Satellite Tracker 2 and its settings will be gone. Only one app fits without an SD card."},
+            {"Ultimate Remote", "It came without an SD card, so there is no file. Get it once more to keep it on the card."},
+            {"Version 1.9 is here", "Get it now?"},
+            {"That did not work", "No SD card found. Push it in until it clicks. It has to be FAT32, not exFAT."}}) { paintMessage(m.first, m.second, "Enter: yes   esc: no"); save((pre + std::to_string(n++)).c_str()); }
     }
     screenLook(0, false);
     // numbers: nothing may get lost, nothing may explode, and it has to come to rest

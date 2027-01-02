@@ -5,7 +5,7 @@
 #include <functional>
 
 struct Job {
-    volatile bool running = false, finished = false, ok = false, cancel = false;
+    volatile bool running = false, finished = false, ok = false, cancel = false, erases = false, sealed = false;      // erases = it writes into the chip, see loader.h. sealed = too late to stop
     volatile uint32_t done = 0, total = 0;
     const char* volatile step = "";
     volatile uint32_t spare = 0;                     // stack nobody used, for testing

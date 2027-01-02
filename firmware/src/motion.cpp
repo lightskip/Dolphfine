@@ -1,6 +1,7 @@
 #include "motion.h"
 #include "motion_data.h"
 #include <Wire.h>
+#include <miniz.h>
 
 static uint8_t chip = 0; static int misses = 0;
 
@@ -22,10 +23,15 @@ bool motionBegin() {
         put(0x7E, 0xB6); delay(3);
         put(0x7C, 0x00); delay(1);
         put(0x59, 0x00);
-        for (int i = 0; i < (int)sizeof MOTION_DATA; i += 64) {
+        uint8_t* data = (uint8_t*)malloc(8192); auto z = (tinfl_decompressor*)malloc(sizeof(tinfl_decompressor));      // 11 KB, too much for the stack
+        size_t in = sizeof MOTION_DATA, out = 8192; bool ok = data && z;
+        if (ok) { tinfl_init(z); ok = tinfl_decompress(z, MOTION_DATA, &in, data, data, &out, TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF) == TINFL_STATUS_DONE && out == 8192; }
+        free(z); if (!ok) { free(data); chip = 0; return false; }
+        for (int i = 0; i < 8192; i += 64) {
             uint8_t at[2] = {(uint8_t)(i / 2 & 15), (uint8_t)(i / 32)};
-            if (!put(0x5B, at, 2) || !put(0x5E, MOTION_DATA + i, 64)) { chip = 0; return false; }
+            if (!put(0x5B, at, 2) || !put(0x5E, data + i, 64)) { free(data); chip = 0; return false; }
         }
+        free(data);
         put(0x59, 0x01);
         int wait = 40; while ((get(0x21) & 15) != 1 && --wait) delay(2);
         if (!wait) { chip = 0; return false; }

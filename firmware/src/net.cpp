@@ -1,5 +1,7 @@
 // Wi-Fi and GitHub. Everything in here runs on the second CPU core.
 #include "net.h"
+#include "install.h"
+#include "plan.h"
 #include "files.h"
 #include "job.h"
 #include <ArduinoJson.h>
@@ -233,6 +235,76 @@ static bool findNewest(const String& repo, const String& pattern, Version& v) {
     return v.url.length() || job.fail("The newest release has no file for the Cardputer.");
 }
 
+static bool matchesHash(const String& sha, const uint8_t* d) {
+    if (sha.startsWith("sha256:")) {                           // GitHub's fingerprint of the file
+        String hex; for (int i = 0; i < 32; i++) { char t[3]; snprintf(t, 3, "%02x", d[i]); hex += t; }
+        if (!sha.endsWith(hex)) return job.fail("The download is damaged. Try again.");
+    }
+    return true;
+}
+
+// A file from the internet that goes straight into the chip
+struct Download : Source {
+    Http w;
+    const Version& v;
+    mbedtls_sha256_context hash;
+    uint32_t pos = 0;
+    bool whole = true;
+    Download(const Version& version) : v(version) {
+        stream = true;
+        mbedtls_sha256_init(&hash);
+        mbedtls_sha256_starts(&hash, 0);
+    }
+    ~Download() { mbedtls_sha256_free(&hash); }
+    bool open() {
+        if (!w.get(v.url)) return explain(w);
+        if (w.length < 24 || w.length > FLASH_END) return job.fail("Bad file size.");
+        size = w.length; job.total = size; job.step = "Downloading"; job.erases = true;
+        return true;
+    }
+    bool read(uint32_t off, uint8_t* dst, uint32_t n) override {
+        if (off > size || n > size - off) return false;
+        if (off > pos && off - pos <= GAP && w.h) { if (!along(off)) return false; }
+        else if (off != pos) {
+            whole = !off; pos = off; w.close();
+            if (whole) mbedtls_sha256_starts(&hash, 0);
+        }
+        return receive(*this, dst, n) || job.fail(job.cancel ? "" : "The connection broke. Try again.");
+    }
+    // Small gaps are read along: faster than a new connection, and then GitHub's fingerprint of the whole file can be checked
+    static constexpr uint32_t GAP = 0x20000;
+    bool along(uint32_t to) {
+        uint8_t b[256];
+        while (pos < to) if (!receive(*this, b, min<uint32_t>(sizeof b, to - pos))) return job.fail(job.cancel ? "" : "The connection broke. Try again.");
+        return true;
+    }
+    bool cancelled() { return job.cancel; }
+    int pull(uint8_t* dst, uint32_t n) { return w.h ? w.read(dst, n) : -1; }
+    void resume(int tries) {
+        w.close();
+        if (tries > 1) { job.step = "Connecting again"; delay(tries * 700); }      // the first time may be a planned jump
+        if ((!wifiConnected() && !wifiOnline()) || !w.get(v.url, pos) || w.length != size - pos) w.close();
+        else { job.error = ""; job.step = "Downloading"; }
+    }
+    void accept(uint8_t* dst, int n) {
+        if (whole) mbedtls_sha256_update(&hash, dst, n);
+        pos += n;
+    }
+    bool finish() override {
+        if (whole && size - pos <= GAP && !along(size)) return false;
+        w.close();
+        // With big gaps we cannot check the whole file. esp_image_verify decides for the program.
+        if (!whole || pos != size) return true;
+        uint8_t d[32]; mbedtls_sha256_finish(&hash, d);
+        return matchesHash(v.sha, d);
+    }
+};
+
+bool downloadApp(const Version& v, const String& name) {
+    Download f(v);
+    return wifiOnline() && f.open() && installSource(f, name);
+}
+
 static bool fetch(const String& url, const String& sha, const String& target) {
     Http w;
     if (!w.get(url)) return explain(w);
@@ -273,10 +345,7 @@ static bool fetch(const String& url, const String& sha, const String& target) {
     free(b); f.close();
     uint8_t d[32]; mbedtls_sha256_finish(&c, d); mbedtls_sha256_free(&c);
     if (ok && job.total && job.done != job.total) ok = job.fail("The connection broke. Try again.");
-    if (ok && sha.startsWith("sha256:")) {                           // GitHub's fingerprint of the file
-        String hex; for (uint8_t x : d) { char t[3]; snprintf(t, 3, "%02x", x); hex += t; }
-        if (!sha.endsWith(hex)) ok = job.fail("The download is damaged. Try again.");
-    }
+    if (ok) ok = matchesHash(sha, d);
     if (!ok) { SD.remove(part); return false; }
     SD.remove(target);
     return SD.rename(part, target) || job.fail("Could not write to the SD card.");

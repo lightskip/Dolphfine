@@ -18,3 +18,6 @@ bool moveIn();                                   // job: copies it over the old 
 String loadedPath();                             // file of the firmware that is inside right now
 void firmwareMoved(const String& from, const String& to);   // its saved settings follow the new name
 String radioName();                      // the LoRa chip on the cap, empty = no cap
+
+struct Source;
+bool installSource(Source& f, const String& path);
